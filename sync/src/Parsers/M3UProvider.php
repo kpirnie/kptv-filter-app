@@ -121,7 +121,11 @@ class M3UProvider extends BaseProvider
             return 4; // Will be skipped
         }
 
-        if (str_contains($groupLower, 'series') || str_contains(strtolower($info['name']), '24/7')) {
+        if (
+            str_contains($groupLower, 'series')
+            || str_contains($groupLower, '24/7')
+            || str_contains($info['name'], '24/7')
+        ) {
             return 5;
         }
 

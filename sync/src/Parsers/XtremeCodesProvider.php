@@ -135,14 +135,16 @@ class XtremeCodesProvider extends BaseProvider
             }
 
             $name = $item['name'] ?? '';
-            $typeId = $streamType;
-            if ($streamType === 0 && str_contains(strtolower($name), '24/7')) {
-                $typeId = 5;
-                $item['category_name'] = '24/7 Channels';
-            }
-
             $catId = (string)($item['category_id'] ?? '');
             $catName = $this->categoryMaps[$streamType][$catId] ?? ($item['category_name'] ?? null);
+
+            $typeId = $streamType;
+            if ($streamType === 0 && (str_contains($name, '24/7') || str_contains($catName ?? '', '24/7'))) {
+                $typeId = 5;
+                if (!isset($this->categoryMaps[$streamType][$catId]) && str_contains($name, '24/7')) {
+                    $catName = '24/7 Channels';
+                }
+            }
 
             if ($streamType === 10) {
                 $this->seriesModified[(string)$streamId] = (string)($item['last_modified'] ?? '');

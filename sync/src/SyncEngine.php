@@ -211,6 +211,7 @@ class SyncEngine
 
         $uriUpdates = [];
         $nameUpdates = [];
+        $typeUpdates = [];
         $inserts = [];
         $unchanged = 0;
         $processed = []; // Track processed stream IDs to avoid double-processing
@@ -234,7 +235,19 @@ class SyncEngine
             $existing = $existingByPair[$name][$uri] ?? null;
             if ($existing !== null) {
                 $processed[$existing['id']] = true;
-                $unchanged++;
+
+                // reclassify existing live rows discovered by the new group check
+                if (
+                    (int)($existing['s_type_id'] ?? -1) === 0
+                    && $typeKey === 5
+                    && !str_contains($name, '24/7')
+                    && str_contains($temp['s_group'] ?? '', '24/7')
+                ) {
+                    $typeUpdates[] = $existing['id'];
+                } else {
+                    $unchanged++;
+                }
+
                 continue;
             }
 
@@ -323,6 +336,16 @@ class SyncEngine
             echo sprintf("Updated %s stream names\n", number_format(count($nameUpdates)));
         }
 
+        if ($typeUpdates) {
+            foreach ($typeUpdates as $streamId) {
+                $this->db->execute_raw(
+                    "UPDATE kptv_streams SET s_type_id = 5, s_updated = s_updated WHERE id = ? AND s_type_id = 0",
+                    [$streamId]
+                );
+            }
+            echo sprintf("Reclassified %s live streams as 24/7\n", number_format(count($typeUpdates)));
+        }
+
         // Batch inserts - full data for new streams
         if (!empty($inserts)) {
             echo "Inserting new streams...\n";
@@ -357,7 +380,7 @@ class SyncEngine
             echo sprintf("Inserted %s new streams\n", number_format(count($inserts)));
         }
 
-        return count($uriUpdates) + count($nameUpdates) + count($inserts);
+        return count($uriUpdates) + count($nameUpdates) + count($typeUpdates) + count($inserts);
     }
 
     private function findMovedStreams(array $scope, array &$pendingPairs, array &$existingByPair): void
