@@ -555,17 +555,21 @@ if (! class_exists('KPT\DataTables', false)) {
          * Cards per page still come from perPage() and the page size selector.
          * When an order column is given (and is sortable), it's the default sort
          * and dragged card order is saved to it; otherwise order uses localStorage.
+         * When a pin threshold is also given, cards with an order value at or
+         * below it are pinned, and pinning writes to the order column too.
          *
-         * @param  int    $perRow      Number of cards per row (1-6)
-         * @param  string $orderColumn Column that stores the card order
+         * @param  int      $perRow       Number of cards per row (1-6)
+         * @param  string   $orderColumn  Column that stores the card order
+         * @param  int|null $pinThreshold Order value at or below which a card is pinned
          * @return self Returns self for method chaining
          */
-        public function showAsGrid(int $perRow = 3, string $orderColumn = ''): self
+        public function showAsGrid(int $perRow = 3, string $orderColumn = '', ?int $pinThreshold = null): self
         {
             $this->gridMode = true;
             $this->gridPerRow = max(1, min(6, $perRow));
             $this->gridOrderColumn = $this->sanitizeInput($orderColumn);
-            Logger::debug("DataTables grid mode enabled", ['per_row' => $this->gridPerRow, 'order_column' => $this->gridOrderColumn]);
+            $this->gridPinThreshold = $pinThreshold;
+            Logger::debug("DataTables grid mode enabled", ['per_row' => $this->gridPerRow, 'order_column' => $this->gridOrderColumn, 'pin_threshold' => $this->gridPinThreshold]);
             return $this;
         }
 
@@ -940,7 +944,7 @@ if (! class_exists('KPT\DataTables', false)) {
         public function handleAjax(): void
         {
             // actions that change data require POST and a valid CSRF token
-            $mutatingActions = ['add_record', 'edit_record', 'delete_record', 'bulk_action', 'inline_edit', 'upload_file', 'action_callback', 'grid_order'];
+            $mutatingActions = ['add_record', 'edit_record', 'delete_record', 'bulk_action', 'inline_edit', 'upload_file', 'action_callback', 'grid_order', 'grid_pin'];
 
             try {
                 // Extract and sanitize the action from POST or GET parameters

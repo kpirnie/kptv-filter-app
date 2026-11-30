@@ -1620,7 +1620,7 @@ if (! class_exists('KPTV_Static')) {
                 ['-and-', '-', '', '-'],
                 mb_strtolower(trim($name))
             );
-            return sprintf('https://cdn.kcp.im/tv/logos/%s.png', $chan);
+            return sprintf('https://cdn.kevp.us/tv/logos/%s.png', $chan);
         }
 
         /**

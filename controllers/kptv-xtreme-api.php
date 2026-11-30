@@ -283,7 +283,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                     a.s_name as name,
                     a.s_stream_uri as direct_source,
                     a.s_tvg_id as epg_channel_id,
-                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kcp.im/tv/kptv-icon.svg") as stream_icon,
+                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kevp.us/tv/kptv-icon.svg") as stream_icon,
                     a.s_tvg_group as category_name,
                     b.sp_priority as stream_type,
                     a.s_extras as custom_sid
@@ -324,7 +324,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                 if ($this->logo) {
                     $the_logo = \KPTV::getLogoFromName($row->name);
                 }
-                $stream_logo = ($the_logo) ?: $row->stream_icon ?? 'https://cdn.kcp.im/tv/kptv-logo.png';
+                $stream_logo = ($the_logo) ?: $row->stream_icon ?? 'https://cdn.kevp.us/tv/kptv-logo.png';
 
                 $catName = !empty($row->category_name) ? $row->category_name : 'Uncategorized';
                 $streams[] = [
@@ -359,7 +359,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                     a.s_channel as num,
                     a.s_name as name,
                     a.s_stream_uri as direct_source,
-                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kcp.im/tv/kptv-icon.svg") as stream_icon,
+                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kevp.us/tv/kptv-icon.svg") as stream_icon,
                     a.s_tvg_group as category_name,
                     b.sp_priority as stream_type,
                     a.s_extras as container_extension
@@ -438,7 +438,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                     a.id as stream_id,
                     a.s_name as name,
                     a.s_stream_uri as stream_url,
-                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kcp.im/tv/kptv-icon.svg") as stream_icon,
+                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kevp.us/tv/kptv-icon.svg") as stream_icon,
                     a.s_tvg_group as category_name,
                     a.s_extras as container_extension
                     FROM kptv_streams a
@@ -493,7 +493,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                     a.s_channel as num,
                     a.s_name as name,
                     a.s_stream_uri as direct_source,
-                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kcp.im/tv/kptv-icon.svg") as cover,
+                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kevp.us/tv/kptv-icon.svg") as cover,
                     a.s_series_modified as last_modified,
                     a.s_tvg_group as category_name,
                     b.sp_priority as stream_type
@@ -576,7 +576,7 @@ if (! class_exists('KPTV_Xtream_API')) {
             $sql = 'SELECT
                     a.id as stream_id,
                     a.s_name as name,
-                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kcp.im/tv/kptv-icon.svg") as cover,
+                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kevp.us/tv/kptv-icon.svg") as cover,
                     a.s_tvg_group as category_name
                     FROM kptv_streams a
                     WHERE a.id = ? AND a.u_id = ? AND a.s_active = 1 AND a.s_type_id = ?';

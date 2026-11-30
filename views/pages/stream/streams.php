@@ -88,7 +88,6 @@ $dt->table('kptv_streams s')
             ),
             'html' => true,
         ] : null,
-        's_guide' => ['label' => 'Guide', 'type' => 'select', 'options' => \KPTV::guide_types()],
         's_channel' => 'Ch',
         's_name' => 'Name',
         's_orig_name' => 'Orig. Name',

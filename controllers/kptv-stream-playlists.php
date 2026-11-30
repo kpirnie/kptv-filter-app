@@ -136,7 +136,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     a.`s_stream_uri` As Stream, 
                     COALESCE(nullif(a.`s_tvg_id`,""), a.`s_orig_name`) As TvgID, 
                     COALESCE(nullif(a.`s_tvg_group`,""), "Live Channels") As TvgGroup,
-                    COALESCE(nullif(a.`s_tvg_logo`,""), "https://cdn.kcp.im/tv/kptv-icon.svg") As TvgLogo, 
+                    COALESCE(nullif(a.`s_tvg_logo`,""), "https://cdn.kevp.us/tv/kptv-icon.svg") As TvgLogo, 
                     a.`p_id`,
                     b.`sp_priority` As TvgType,
                     a.`s_type_id` AS StreamType
@@ -196,7 +196,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     a.`s_stream_uri` as Stream, 
                     COALESCE(nullif(a.`s_tvg_id`,""), a.`s_orig_name`) As TvgID, 
                     COALESCE(nullif(a.`s_tvg_group`,""), "Live Channels") As TvgGroup,
-                    COALESCE(nullif(a.`s_tvg_logo`,""), "https://cdn.kcp.im/tv/kptv-icon.svg") As TvgLogo, 
+                    COALESCE(nullif(a.`s_tvg_logo`,""), "https://cdn.kevp.us/tv/kptv-icon.svg") As TvgLogo, 
                     a.`p_id`,
                     b.`sp_priority` AS TvgType,
                     a.`s_type_id` AS StreamType
@@ -246,7 +246,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     a.`se_stream_uri` As Stream, 
                     b.`s_name` As TvgID, 
                     CONCAT(b.`s_name`, " - Season ", LPAD(a.`se_season`, 2, "0")) As TvgGroup,
-                    COALESCE(nullif(a.`se_cover`,""), nullif(b.`s_tvg_logo`,""), "https://cdn.kcp.im/tv/kptv-icon.svg") As TvgLogo, 
+                    COALESCE(nullif(a.`se_cover`,""), nullif(b.`s_tvg_logo`,""), "https://cdn.kevp.us/tv/kptv-icon.svg") As TvgLogo, 
                     a.`p_id`,
                     c.`sp_priority` As TvgType,
                     b.`s_type_id` AS StreamType
@@ -287,7 +287,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     a.`se_stream_uri` As Stream, 
                     b.`s_name` As TvgID, 
                     CONCAT(b.`s_name`, " - Season ", LPAD(a.`se_season`, 2, "0")) As TvgGroup,
-                    COALESCE(nullif(a.`se_cover`,""), nullif(b.`s_tvg_logo`,""), "https://cdn.kcp.im/tv/kptv-icon.svg") As TvgLogo, 
+                    COALESCE(nullif(a.`se_cover`,""), nullif(b.`s_tvg_logo`,""), "https://cdn.kevp.us/tv/kptv-icon.svg") As TvgLogo, 
                     a.`p_id`,
                     c.`sp_priority` As TvgType,
                     b.`s_type_id` AS StreamType
@@ -361,7 +361,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     if ($this->logo && 0 === $rec->StreamType) {
                         $the_logo = \KPTV::getLogoFromName($rec->TvgName);
                     }
-                    $stream_logo = ($the_logo) ?: $rec->TvgLogo ?? 'https://cdn.kcp.im/tv/kptv-logo.png';
+                    $stream_logo = ($the_logo) ?: $rec->TvgLogo ?? 'https://cdn.kevp.us/tv/kptv-logo.png';
 
                     // add the logo
                     $extinf .= sprintf(' tvg-logo="%s"', $stream_logo);

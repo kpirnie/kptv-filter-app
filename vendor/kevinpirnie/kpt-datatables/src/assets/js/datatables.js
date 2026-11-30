@@ -27,6 +27,7 @@ class DataTablesJS {
     this.gridMode = config.gridMode || false;
     this.gridPerRow = config.gridPerRow || 3;
     this.gridOrderColumn = config.gridOrderColumn || "";
+    this.gridPinThreshold = config.gridPinThreshold ?? null;
     this.csrfToken =
       document.querySelector(".datatables-container")?.dataset.csrf || "";
 
@@ -495,7 +496,9 @@ class DataTablesJS {
 
     // Grid mode pinned and dragged order from this browser
     if (this.gridMode) {
-      params.set("pinned_ids", JSON.stringify(this.getGridIds("pins")));
+      if (this.gridPinThreshold === null) {
+        params.set("pinned_ids", JSON.stringify(this.getGridIds("pins")));
+      }
       if (!this.gridOrderColumn) {
         params.set("order_ids", JSON.stringify(this.getGridIds("order")));
       }
@@ -853,7 +856,12 @@ class DataTablesJS {
     }
   }
 
-  togglePin(id) {
+  togglePin(id, isPinned = false) {
+    // Pins live in the order column when a pin threshold is configured
+    if (this.gridPinThreshold !== null) {
+      this.saveGridPin(id, !isPinned);
+      return;
+    }
     const pins = this.getGridIds("pins");
     const index = pins.indexOf(String(id));
     if (index === -1) {
@@ -909,7 +917,14 @@ class DataTablesJS {
         Object.values(row)[0];
       const safeRowId = this.escapeAttr(rowId);
       const rowClass = this.getRowClass(rowId);
-      const isPinned = pins.includes(String(rowId));
+      const orderValue = row[this.gridOrderColumn];
+      const isPinned =
+        this.gridPinThreshold !== null
+          ? orderValue !== null &&
+            orderValue !== undefined &&
+            orderValue !== "" &&
+            Number(orderValue) <= this.gridPinThreshold
+          : pins.includes(String(rowId));
 
       html += `<div class="datatables-card-cell${cellClass ? ` ${cellClass}` : ""}" data-id="${safeRowId}" draggable="true">`;
       html += `<div class="datatables-card row-select ${cardClass}${isPinned ? " datatables-card-pinned" : ""}${rowClass ? ` ${this.escapeAttr(rowClass)}` : ""}" data-id="${safeRowId}">`;
@@ -961,7 +976,10 @@ class DataTablesJS {
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this.togglePin(btn.getAttribute("data-pin-id"));
+        this.togglePin(
+          btn.getAttribute("data-pin-id"),
+          btn.getAttribute("aria-pressed") === "true",
+        );
       });
     });
 
@@ -1065,7 +1083,7 @@ class DataTablesJS {
       .map((cell) => cell.getAttribute("data-id"));
 
     // Dragged order goes to the order column when one is configured
-    if (!pinned && this.gridOrderColumn) {
+    if (this.gridOrderColumn && (!pinned || this.gridPinThreshold !== null)) {
       this.saveGridOrderColumn(pageIds);
       return;
     }
@@ -1107,6 +1125,34 @@ class DataTablesJS {
         if (!data.success) {
           this.showNotification(
             data.message || "Failed to save order",
+            "danger",
+          );
+        }
+        this.loadData();
+      })
+      .catch((error) => {
+        console.error("Error:", error);
+        this.showNotification("An error occurred", "danger");
+        this.loadData();
+      });
+  }
+
+  saveGridPin(id, pinned) {
+    const formData = new FormData();
+    formData.append("action", "grid_pin");
+    formData.append("id", id);
+    formData.append("pinned", pinned ? "1" : "0");
+
+    fetch(window.location.href, {
+      method: "POST",
+      headers: { "X-KPT-DataTables-Token": this.csrfToken },
+      body: formData,
+    })
+      .then((response) => response.json())
+      .then((data) => {
+        if (!data.success) {
+          this.showNotification(
+            data.message || "Failed to save pin",
             "danger",
           );
         }

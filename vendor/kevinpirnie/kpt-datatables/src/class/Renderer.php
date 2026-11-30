@@ -1520,6 +1520,7 @@ if (! class_exists('KPT\Renderer', false)) {
             $html .= "        gridMode: " . ($this->isGridMode() ? 'true' : 'false') . ",\n";
             $html .= "        gridPerRow: " . (int) $this->getGridPerRow() . ",\n";
             $html .= "        gridOrderColumn: " . $this->jsonSafe($this->getGridOrderColumn()) . ",\n";
+            $html .= "        gridPinThreshold: " . $this->jsonSafe($this->getGridPinThreshold()) . ",\n";
             $datepickerFormatters = [];
             foreach ($this->getTableSchema() as $colName => $info) {
                 $type = $info['override_type'] ?? $info['type'] ?? 'text';

@@ -333,6 +333,13 @@ if (! class_exists('KPT\DataTablesBase', false)) {
          */
         protected string $gridOrderColumn = '';
 
+        /**
+         * Order column value at or below which a grid card is pinned
+         *
+         * @var int|null
+         */
+        protected ?int $gridPinThreshold = null;
+
         // === GETTER METHODS FOR CONFIGURATION ACCESS ===
         // These methods provide read-only access to configuration for other classes
 
@@ -709,6 +716,19 @@ if (! class_exists('KPT\DataTablesBase', false)) {
             }
 
             return $this->gridOrderColumn;
+        }
+
+        /**
+         * Get the grid pin threshold
+         *
+         * Only applies when a valid grid order column is set; pins then
+         * live in the order column instead of the browser's localStorage.
+         *
+         * @return int|null The threshold, or null when pins use localStorage
+         */
+        public function getGridPinThreshold(): ?int
+        {
+            return $this->getGridOrderColumn() === '' ? null : $this->gridPinThreshold;
         }
 
         /**

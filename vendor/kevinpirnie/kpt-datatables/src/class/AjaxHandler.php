@@ -127,6 +127,7 @@ if (! class_exists('KPT\AjaxHandler', false)) {
                 'fetch_aggregations',
                 'fetch_select2_options',
                 'grid_order',
+                'grid_pin',
             ];
 
             if (!in_array($action, $allowedActions)) {
@@ -178,6 +179,10 @@ if (! class_exists('KPT\AjaxHandler', false)) {
                 case 'fetch_select2_options':
                     // Handle Select2 options fetch
                     $this->handleFetchSelect2Options();
+                    break;
+                case 'grid_pin':
+                    // Handle pinning or unpinning a grid card
+                    $this->handleGridPin();
                     break;
                 case 'grid_order':
                     // Handle saving dragged grid card order
@@ -434,7 +439,9 @@ if (! class_exists('KPT\AjaxHandler', false)) {
             $pinnedIds = [];
             $orderIds = [];
             if ($this->dataTable->isGridMode()) {
-                $pinnedIds = $this->validateIdArray(is_string($_GET['pinned_ids'] ?? null) ? $_GET['pinned_ids'] : '[]');
+                if ($this->dataTable->getGridPinThreshold() === null) {
+                    $pinnedIds = $this->validateIdArray(is_string($_GET['pinned_ids'] ?? null) ? $_GET['pinned_ids'] : '[]');
+                }
                 if ($this->dataTable->getGridOrderColumn() === '') {
                     $orderIds = $this->validateIdArray(is_string($_GET['order_ids'] ?? null) ? $_GET['order_ids'] : '[]');
                 }
@@ -614,6 +621,15 @@ if (! class_exists('KPT\AjaxHandler', false)) {
                     $orderParts[] = "FIELD({$pkExpr}, {$placeholders})";
                     $params = array_merge($params, $orderIds, $orderIds);
                 }
+            }
+
+            // Grid mode: order column pins first
+            $pinThreshold = $this->dataTable->getGridPinThreshold();
+            if ($pinThreshold !== null) {
+                $orderColumn = $this->dataTable->getGridOrderColumn();
+                $orderExpr = strpos($orderColumn, '.') !== false ? $orderColumn : "`{$orderColumn}`";
+                $orderParts[] = "({$orderExpr} <= ?) DESC";
+                $params[] = $pinThreshold;
             }
 
             if ($isSortable) {
@@ -1299,6 +1315,57 @@ if (! class_exists('KPT\AjaxHandler', false)) {
             ]);
             exit;
         }
+        
+        /**
+         * Pin or unpin a grid card through the order column
+         *
+         * Pinning moves the card one below the lowest in-scope order value,
+         * capped at the pin threshold. Unpinning moves it to one above the threshold.
+         * Only rows within the where() scope are updated.
+         *
+         * @return void (outputs JSON and exits)
+         * @throws InvalidArgumentException If no pin threshold is configured
+         */
+        private function handleGridPin(): void
+        {
+            $pinThreshold = $this->dataTable->getGridPinThreshold();
+            if ($pinThreshold === null) {
+                throw new InvalidArgumentException('Grid pin threshold is not configured');
+            }
+
+            $id = $this->validateInteger($_POST['id'] ?? null);
+            $pinned = ($_POST['pinned'] ?? '') === '1';
+
+            $orderColumn = $this->dataTable->getGridOrderColumn();
+            $columnName = strpos($orderColumn, '.') !== false ? explode('.', $orderColumn)[1] : $orderColumn;
+            $baseTable = $this->dataTable->getBaseTableName();
+            $unqualifiedPK = $this->getUnqualifiedPrimaryKey();
+            $db = $this->dataTable->getDatabase();
+
+            // where() scope for both the lookup and the update
+            $scopeParams = [];
+            $whereClause = $this->buildWhereClause($this->dataTable->getWhereConditions(), $scopeParams, true);
+            $wherePrefix = !empty($whereClause) ? $whereClause . ' AND ' : ' WHERE ';
+
+            // Pin one below the current lowest, never above the threshold
+            if ($pinned) {
+                $sql = "SELECT MIN(`{$columnName}`) AS `val` FROM `{$baseTable}`" . (!empty($whereClause) ? $whereClause : '');
+                $row = (array) (($db->query($sql)->bind($scopeParams)->fetch() ?: [])[0] ?? []);
+                $value = isset($row['val']) ? min((int) $row['val'] - 1, $pinThreshold) : $pinThreshold;
+            } else {
+                $value = $pinThreshold + 1;
+            }
+
+            $sql = "UPDATE `{$baseTable}` SET `{$columnName}` = ?{$wherePrefix}`{$unqualifiedPK}` = ?";
+            $success = $db->query($sql)->bind(array_merge([$value], $scopeParams, [$id]))->execute() !== false;
+
+            header('Content-Type: application/json');
+            echo json_encode([
+                'success' => $success,
+                'message' => $success ? 'Pin saved' : 'Failed to save pin'
+            ]);
+            exit;
+        }
 
         /**
          * Save dragged grid card order to the order column
@@ -1352,6 +1419,12 @@ if (! class_exists('KPT\AjaxHandler', false)) {
             sort($values);
             if (count($values) !== count($ids) || count(array_unique($values)) !== count($values)) {
                 $start = empty($values) ? 1 : $values[0];
+
+                // Pinned blocks renumber at or below the pin threshold so they stay pinned
+                $pinThreshold = $this->dataTable->getGridPinThreshold();
+                if ($pinThreshold !== null && !empty($values) && max($values) <= $pinThreshold) {
+                    $start = min($start, $pinThreshold - count($ids) + 1);
+                }
                 $values = range($start, $start + count($ids) - 1);
             }
             if ($direction === 'DESC') {
