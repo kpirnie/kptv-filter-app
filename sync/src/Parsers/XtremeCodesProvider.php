@@ -38,13 +38,13 @@ class XtremeCodesProvider extends BaseProvider
         $this->streamVod = "{$this->domain}/movie/{$this->username}/{$this->password}/%s.%s";
     }
 
-    public function fetchStreams(): array
+    public function fetchStreams(bool $skipVod = false): array
     {
         echo "Fetching streams from Xtreme Codes API...\n";
         $allStreams = [];
 
         // load in the categories
-        $this->loadCategories();
+        $this->loadCategories($skipVod);
 
         // Fetch Live Streams
         try {
@@ -57,15 +57,17 @@ class XtremeCodesProvider extends BaseProvider
             echo "⚠️  Error fetching live streams: {$e->getMessage()}\n";
         }
 
-        // Fetch VOD Streams
-        try {
-            echo "Fetching VOD streams...\n";
-            $vodStreams = $this->fetchApi($this->apiVod, 4);
-            echo sprintf("Retrieved %s VOD streams\n", number_format(count($vodStreams)));
-            $allStreams = [...$allStreams, ...$vodStreams];
-            sleep(1);
-        } catch (\Exception $e) {
-            echo "⚠️  Error fetching VOD streams: {$e->getMessage()}\n";
+        if (!$skipVod) {
+            // Fetch VOD Streams
+            try {
+                echo "Fetching VOD streams...\n";
+                $vodStreams = $this->fetchApi($this->apiVod, 4);
+                echo sprintf("Retrieved %s VOD streams\n", number_format(count($vodStreams)));
+                $allStreams = [...$allStreams, ...$vodStreams];
+                sleep(1);
+            } catch (\Exception $e) {
+                echo "⚠️  Error fetching VOD streams: {$e->getMessage()}\n";
+            }
         }
 
         // Fetch Series
@@ -168,7 +170,7 @@ class XtremeCodesProvider extends BaseProvider
         return $streams;
     }
 
-    private function loadCategories(): void
+    private function loadCategories(bool $skipVod): void
     {
         $sources = [
             0 => $this->apiLiveCats,
@@ -178,6 +180,10 @@ class XtremeCodesProvider extends BaseProvider
 
         foreach ($sources as $typeId => $url) {
             $this->categoryMaps[$typeId] = [];
+
+            if ($skipVod && $typeId === 4) {
+                continue;
+            }
 
             try {
                 $data = json_decode($this->makeRequest($url), true);

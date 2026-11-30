@@ -28,7 +28,7 @@ abstract class BaseProvider
         $this->curl = new CurlClient(cnxLimit: $this->cnxLimit);
     }
 
-    abstract public function fetchStreams(): array;
+    abstract public function fetchStreams(bool $skipVod = false): array;
 
     /**
      * Fetch a single URL. Returns response body as string.

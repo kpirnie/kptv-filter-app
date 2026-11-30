@@ -6,7 +6,7 @@ namespace Kptv\IptvSync\Parsers;
 
 class M3UProvider extends BaseProvider
 {
-    public function fetchStreams(): array
+    public function fetchStreams(bool $skipVod = false): array
     {
         $content = $this->makeRequest($this->domain);
         $streams = $this->parseM3u($content);

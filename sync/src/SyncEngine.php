@@ -34,7 +34,7 @@ class SyncEngine
 
         // Fetch streams from provider
         echo "Fetching streams from provider...\n";
-        $rawStreams = $parser->fetchStreams();
+        $rawStreams = $parser->fetchStreams($this->skipVod);
         echo sprintf("Retrieved %s streams from provider\n", number_format(count($rawStreams)));
 
         // Drop VOD before filtering if requested
