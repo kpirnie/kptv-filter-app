@@ -174,14 +174,16 @@ class SyncEngine
             ]
         );
 
-        // Build lookups by name (scoped per type) and by uri separately
+        // Build lookups for exact pairs and for matching existing rows after a provider change
         $existingByName = [];
         $existingByUri = [];
+        $existingByPair = [];
         foreach ($existingStreams ?? [] as $s) {
             $typeKey = (int)$s['s_type_id'];
             $nameKey = strtolower($s['s_orig_name']);
             $existingByName[$typeKey][$nameKey][] = $s;
-            $existingByUri[$s['s_stream_uri']] ??= $s;
+            $existingByUri[$typeKey][$s['s_stream_uri']][] = $s;
+            $existingByPair[$s['s_orig_name']][$s['s_stream_uri']] ??= $s;
         }
 
         $tempStreams = $this->db->get_all(
@@ -206,53 +208,68 @@ class SyncEngine
         $processed = []; // Track processed stream IDs to avoid double-processing
 
         $leftover = [];
-        $seenUris = [];
+        $seenPairs = [];
+        $incomingUriCounts = [];
 
-        // Pass 1: match on stream uri
+        // Pass 1: reserve exact matches before trying to reconcile changes
         foreach ($tempStreams as $temp) {
-            $nameKey = strtolower($temp['s_orig_name']);
-            $tempUri = $temp['s_stream_uri'];
+            $typeKey = (int)$temp['s_type_id'];
+            $name = $temp['s_orig_name'];
+            $uri = $temp['s_stream_uri'];
 
-            // Same uri already seen from the provider - it's a duplicate
-            if (isset($seenUris[$tempUri])) {
+            if (isset($seenPairs[$name][$uri])) {
                 continue;
             }
-            $seenUris[$tempUri] = true;
+            $seenPairs[$name][$uri] = true;
+            $incomingUriCounts[$typeKey][$uri] = ($incomingUriCounts[$typeKey][$uri] ?? 0) + 1;
 
-            if (isset($existingByUri[$tempUri])) {
-                $existing = $existingByUri[$tempUri];
-
-                // Update s_orig_name ONLY if different
-                if (strtolower($existing['s_orig_name']) !== $nameKey) {
-                    $nameUpdates[] = [$existing['id'], $temp['s_orig_name']];
-                } else {
-                    $unchanged++;
-                }
-
+            $existing = $existingByPair[$name][$uri] ?? null;
+            if ($existing !== null) {
                 $processed[$existing['id']] = true;
+                $unchanged++;
                 continue;
             }
 
             $leftover[] = $temp;
         }
 
-        // Pass 2: pair leftover streams 1:1 with unmatched existing streams of the same name for uri updates
+        // Pass 2: keep the existing row when its provider URL changes
+        $unmatched = [];
         foreach ($leftover as $temp) {
             $typeKey = (int)$temp['s_type_id'];
-            $nameKey = strtolower($temp['s_orig_name']);
+            $name = $temp['s_orig_name'];
 
-            foreach ($existingByName[$typeKey][$nameKey] ?? [] as $existing) {
-                // Skip if already processed
+            foreach ($existingByName[$typeKey][strtolower($name)] ?? [] as $existing) {
                 if (isset($processed[$existing['id']])) {
                     continue;
                 }
 
-                $uriUpdates[] = [$existing['id'], $temp['s_stream_uri']];
+                $uriUpdates[] = [$existing['id'], $temp['s_stream_uri'], $temp['s_extras']];
+                if ($existing['s_orig_name'] !== $name) {
+                    $nameUpdates[] = [$existing['id'], $name];
+                }
                 $processed[$existing['id']] = true;
                 continue 2;
             }
 
-            // No match - insert as new
+            $unmatched[] = $temp;
+        }
+
+        // Pass 3: match an unambiguous rename by URL or insert the new pair
+        foreach ($unmatched as $temp) {
+            $typeKey = (int)$temp['s_type_id'];
+            $uri = $temp['s_stream_uri'];
+            $existing = $existingByUri[$typeKey][$uri] ?? [];
+
+            if ($incomingUriCounts[$typeKey][$uri] === 1 && count($existing) === 1) {
+                $streamId = $existing[0]['id'];
+                if (!isset($processed[$streamId])) {
+                    $nameUpdates[] = [$streamId, $temp['s_orig_name']];
+                    $processed[$streamId] = true;
+                    continue;
+                }
+            }
+
             $inserts[] = $temp;
         }
 
@@ -268,10 +285,10 @@ class SyncEngine
         if (!empty($uriUpdates)) {
             echo "Updating stream URIs...\n";
             $updateCount = 0;
-            foreach ($uriUpdates as [$streamId, $uri]) {
+            foreach ($uriUpdates as [$streamId, $uri, $extras]) {
                 $this->db->execute_raw(
-                    "UPDATE kptv_streams SET s_stream_uri = ?, s_updated = s_updated WHERE id = ?",
-                    [$uri, $streamId]
+                    "UPDATE kptv_streams SET s_stream_uri = ?, s_extras = ?, s_updated = s_updated WHERE id = ?",
+                    [$uri, $extras, $streamId]
                 );
                 $updateCount++;
                 if ($updateCount % 500 === 0) {
