@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-ini_set('memory_limit', '1024M');
+ini_set('memory_limit', '4096M');
 
 // Ensure CLI-only execution
 if (php_sapi_name() !== 'cli') {
