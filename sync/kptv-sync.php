@@ -161,7 +161,7 @@ class IptvSyncApp
         echo str_repeat('=', 60) . "\n\n";
     }
 
-    public function runRegroup(?int $userId = null, ?int $providerId = null): void
+    public function runRegroup(?int $userId = null, ?int $providerId = null, bool $skipVod = false): void
     {
         $providers = $this->providerManager->getProviders($userId, $providerId);
 
@@ -176,7 +176,7 @@ class IptvSyncApp
         foreach ($providers as $provider) {
             try {
                 echo "Backfilling groups for provider {$provider['id']} - {$provider['sp_name']}\n";
-                $totalUpdated += $this->groupBackfill->backfillProvider($provider);
+                $totalUpdated += $this->groupBackfill->backfillProvider($provider, $skipVod);
             } catch (\Exception $e) {
                 $totalErrors++;
                 echo "Error backfilling provider {$provider['id']}: {$e->getMessage()}\n";
@@ -309,6 +309,7 @@ Options:
   --live-only           Sync Live and 24/7 only
   --series-only         Sync Series only
   --vod-only            Sync VOD only
+  --skip-vod            Skip VOD streams and categories (regroup only)
   --help                Show this help
 
 Examples:
@@ -323,7 +324,7 @@ Examples:
   php kptv-sync.php episodes
   php kptv-sync.php episodes --provider-id 32 --force
   php kptv-sync.php regroup
-  php kptv-sync.php regroup --provider-id 32
+  php kptv-sync.php regroup --provider-id 32 --skip-vod
 
 HELP;
 }
@@ -353,6 +354,8 @@ try {
             $options['user-id'] = $argv[++$i];
         } elseif ($arg === '--force') {
             $options['force'] = true;
+        } elseif ($arg === '--skip-vod') {
+            $options['skip-vod'] = true;
         } elseif (isset($syncModes[$arg])) {
             $options['sync-modes'][$arg] = true;
         } elseif ($arg === '--provider-id' && isset($argv[$i + 1])) {
@@ -390,6 +393,11 @@ try {
         exit(1);
     }
     $batches = $syncModes[$selectedModes[0] ?? '--sync-ls'];
+    $skipVod = isset($options['skip-vod']);
+    if ($skipVod && $action !== 'regroup') {
+        echo "Error: --skip-vod only applies to regroup\n";
+        exit(1);
+    }
 
     // Process ignore fields (only applies to fixup)
     $ignoreFields = [];
@@ -437,7 +445,7 @@ try {
         'fixup' => $app->runFixup($userId, $providerId),
         'cleanup' => $app->runCleanup(),
         'episodes' => $app->runEpisodes($userId, $providerId),
-        'regroup' => $app->runRegroup($userId, $providerId),
+        'regroup' => $app->runRegroup($userId, $providerId, $skipVod),
     };
 } catch (\Exception $e) {
     echo "Fatal error: {$e->getMessage()}\n";

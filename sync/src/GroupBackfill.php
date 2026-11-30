@@ -17,7 +17,7 @@ class GroupBackfill
         private readonly KpDb $db
     ) {}
 
-    public function backfillProvider(array $provider): int
+    public function backfillProvider(array $provider, bool $skipVod = false): int
     {
         $providerId = (int)$provider['id'];
         $userId = (int)$provider['u_id'];
@@ -25,27 +25,24 @@ class GroupBackfill
         $parser = ProviderFactory::create($provider);
 
         echo "Fetching streams from provider...\n";
-        $rawStreams = $parser->fetchStreams();
-
-        if (empty($rawStreams)) {
-            echo "No streams returned from provider\n";
-            return 0;
-        }
-
         $groupByUri = [];
+        foreach ($skipVod ? [0, 10] : [null] as $type) {
+            $rawStreams = $parser->fetchStreams($type);
 
-        foreach ($rawStreams as $stream) {
-            $uri = (string)($stream['s_stream_uri'] ?? '');
-            $group = trim((string)($stream['s_tvg_group'] ?? ''));
+            foreach ($rawStreams as $stream) {
+                $uri = (string)($stream['s_stream_uri'] ?? '');
+                $group = trim((string)($stream['s_tvg_group'] ?? ''));
 
-            if ($uri === '' || $group === '') {
-                continue;
+                if ($uri === '' || $group === '') {
+                    continue;
+                }
+
+                $groupByUri[$uri] = $group;
             }
 
-            $groupByUri[$uri] = $group;
+            unset($rawStreams);
         }
 
-        unset($rawStreams);
         gc_collect_cycles();
 
         echo sprintf("Built %s group mappings\n", number_format(count($groupByUri)));
@@ -56,15 +53,19 @@ class GroupBackfill
 
         $updated = 0;
         $offset = 0;
+        $where = [
+            new WhereClause('u_id', $userId, ComparisonOperator::EQ),
+            new WhereClause('p_id', $providerId, ComparisonOperator::EQ)
+        ];
+        if ($skipVod) {
+            $where[] = new WhereClause('s_type_id', 4, ComparisonOperator::NE);
+        }
 
         while (true) {
             $dbStreams = $this->db->get_all(
                 table: 'streams',
                 columns: ['id', 's_stream_uri', 's_tvg_group'],
-                where: [
-                    new WhereClause('u_id', $userId, ComparisonOperator::EQ),
-                    new WhereClause('p_id', $providerId, ComparisonOperator::EQ)
-                ],
+                where: $where,
                 limit: self::CHUNK,
                 offset: $offset
             );
