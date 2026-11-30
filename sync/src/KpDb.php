@@ -241,8 +241,11 @@ class KpDb
 
         $batches = array_chunk($data, $batch_size);
 
+        $ownsTransaction = !$this->db->inTransaction();
         foreach ($batches as $batch) {
-            $this->db->transaction();
+            if ($ownsTransaction) {
+                $this->transaction();
+            }
 
             try {
                 $valuesPlaceholders = implode(', ', array_fill(0, count($batch), $rowPlaceholder));
@@ -255,10 +258,16 @@ class KpDb
                     }
                 }
 
-                $this->db->query($query)->bind($params)->execute();
-                $this->db->commit();
-            } catch (\Exception $e) {
-                $this->db->rollback();
+                if ($this->db->query($query)->bind($params)->execute() === false) {
+                    throw new \RuntimeException('Could not insert database batch');
+                }
+                if ($ownsTransaction) {
+                    $this->commit();
+                }
+            } catch (\Throwable $e) {
+                if ($ownsTransaction) {
+                    $this->rollback();
+                }
                 echo "Insert error: " . $e->getMessage() . "\n";
                 throw $e;
             }
@@ -291,7 +300,9 @@ class KpDb
 
         $query = "DELETE FROM {$fullTable}{$whereClause}";
 
-        $this->db->query($query)->bind($whereParams)->execute();
+        if ($this->db->query($query)->bind($whereParams)->execute() === false) {
+            throw new \RuntimeException('Could not delete database rows');
+        }
 
         return 1;
     }
@@ -308,7 +319,9 @@ class KpDb
             }
 
             if (!$fetch) {
-                $this->db->execute();
+                if ($this->db->execute() === false) {
+                    throw new \RuntimeException('Could not execute database statement');
+                }
                 return 0;
             }
 
@@ -345,14 +358,34 @@ class KpDb
         }
     }
 
+    public function lockSyncProvider(int $userId, int $providerId): void
+    {
+        // SQLite serializes writers when the sync clears its staged rows
+        if ($this->driver !== 'mysql') {
+            return;
+        }
+
+        $table = $this->tablePrefix . 'stream_providers';
+        $rows = $this->db->query("SELECT id FROM {$table} WHERE id = ? AND u_id = ? FOR UPDATE")
+            ->bind([$providerId, $userId])->asArray()->many()->fetch();
+
+        if (empty($rows)) {
+            throw new \RuntimeException('Sync provider no longer exists');
+        }
+    }
+
     public function transaction(): void
     {
-        $this->db->transaction();
+        if (!$this->db->transaction()) {
+            throw new \RuntimeException('Could not start database transaction');
+        }
     }
 
     public function commit(): void
     {
-        $this->db->commit();
+        if (!$this->db->commit()) {
+            throw new \RuntimeException('Could not commit database transaction');
+        }
     }
 
     public function rollback(): void

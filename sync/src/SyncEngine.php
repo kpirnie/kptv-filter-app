@@ -7,6 +7,7 @@ namespace Kptv\IptvSync;
 use Kptv\IptvSync\KpDb;
 use Kptv\IptvSync\Database\WhereClause;
 use Kptv\IptvSync\Database\ComparisonOperator;
+use Kptv\IptvSync\Database\OrderByClause;
 use Kptv\IptvSync\Parsers\ProviderFactory;
 
 class SyncEngine
@@ -15,13 +16,12 @@ class SyncEngine
 
     public function __construct(
         private readonly KpDb $db,
-        array $ignoreFields = [],
-        private readonly bool $skipVod = false
+        array $ignoreFields = []
     ) {
         $this->filterManager = new FilterManager($db);
     }
 
-    public function syncProvider(array $provider): int
+    public function syncProvider(array $provider, int $type): int
     {
         $providerId = $provider['id'];
         $userId = $provider['u_id'];
@@ -34,18 +34,8 @@ class SyncEngine
 
         // Fetch streams from provider
         echo "Fetching streams from provider...\n";
-        $rawStreams = $parser->fetchStreams($this->skipVod);
+        $rawStreams = $parser->fetchStreams($type);
         echo sprintf("Retrieved %s streams from provider\n", number_format(count($rawStreams)));
-
-        // Drop VOD before filtering if requested
-        if ($this->skipVod) {
-            $beforeVod = count($rawStreams);
-            $rawStreams = array_values(array_filter(
-                $rawStreams,
-                fn($s) => (int)($s['s_type_id'] ?? 0) !== 4
-            ));
-            echo sprintf("Skipping VOD: %s streams dropped\n", number_format($beforeVod - count($rawStreams)));
-        }
 
         // Apply filters if needed
         if ($shouldFilter) {
@@ -98,49 +88,58 @@ class SyncEngine
             return 0;
         }
 
-        // Clear temp table for this provider
-        echo "Clearing temporary table...\n";
-        $this->db->delete(
-            table: 'stream_temp',
-            where: [
-                new WhereClause('u_id', $userId, ComparisonOperator::EQ),
-                new WhereClause('p_id', $providerId, ComparisonOperator::EQ)
-            ]
-        );
+        // Live and 24/7 share an upstream listing and a sync transaction
+        $types = $type === 0 ? [0, 5] : [$type];
+        $providerScope = [
+            new WhereClause('u_id', $userId, ComparisonOperator::EQ),
+            new WhereClause('p_id', $providerId, ComparisonOperator::EQ),
+        ];
+        $scope = [...$providerScope, new WhereClause('s_type_id', $types, ComparisonOperator::IN)];
+        $otherScope = [...$providerScope, new WhereClause('s_type_id', $types, ComparisonOperator::NOT_IN)];
 
-        // Insert into temp table
-        if (!empty($rawStreams)) {
-            echo "Inserting streams into temporary table...\n";
+        $this->db->transaction();
+        try {
+            $this->db->lockSyncProvider($userId, $providerId);
+            $this->db->delete('stream_temp', $scope);
+            $this->stageStreams($rawStreams, $userId, $providerId);
+            unset($rawStreams);
 
-            $insertedCount = 0;
-            $tempRecords = [];
+            echo "Syncing to main streams table...\n";
+            $syncedCount = $this->syncTempToStreams($scope, $otherScope);
 
-            foreach ($rawStreams as $stream) {
-                $tempRecords[] = [
-                    'u_id' => $userId,
-                    'p_id' => $providerId,
-                    's_type_id' => $stream['s_type_id'],
-                    's_orig_name' => $stream['s_orig_name'],
-                    's_stream_uri' => $stream['s_stream_uri'],
-                    's_tvg_id' => $stream['s_tvg_id'] ?? null,
-                    's_tvg_logo' => $stream['s_tvg_logo'] ?? null,
-                    's_extras' => $stream['s_extras'] ?? null,
-                    's_group' => $stream['s_tvg_group'] ?? null
-                ];
+            $this->db->delete('stream_temp', $scope);
+            $this->db->commit();
+        } catch (\Throwable $error) {
+            $this->db->rollback();
+            throw $error;
+        }
 
-                if (count($tempRecords) >= 1000) {
-                    $this->db->insert_many(
-                        table: 'stream_temp',
-                        data: $tempRecords,
-                        ignore_duplicates: true,
-                        batch_size: 1000
-                    );
-                    $insertedCount += count($tempRecords);
-                    $tempRecords = [];
-                }
-            }
+        echo sprintf("Sync complete: %s streams processed\n", number_format($syncedCount));
+        return $syncedCount;
+    }
 
-            if (!empty($tempRecords)) {
+    private function stageStreams(array $rawStreams, int $userId, int $providerId): void
+    {
+        // Insert the current batch into the temporary table
+        echo "Inserting streams into temporary table...\n";
+
+        $insertedCount = 0;
+        $tempRecords = [];
+
+        foreach ($rawStreams as $stream) {
+            $tempRecords[] = [
+                'u_id' => $userId,
+                'p_id' => $providerId,
+                's_type_id' => $stream['s_type_id'],
+                's_orig_name' => $stream['s_orig_name'],
+                's_stream_uri' => $stream['s_stream_uri'],
+                's_tvg_id' => $stream['s_tvg_id'] ?? null,
+                's_tvg_logo' => $stream['s_tvg_logo'] ?? null,
+                's_extras' => $stream['s_extras'] ?? null,
+                's_group' => $stream['s_tvg_group'] ?? null
+            ];
+
+            if (count($tempRecords) >= 1000) {
                 $this->db->insert_many(
                     table: 'stream_temp',
                     data: $tempRecords,
@@ -148,30 +147,29 @@ class SyncEngine
                     batch_size: 1000
                 );
                 $insertedCount += count($tempRecords);
+                $tempRecords = [];
             }
-
-            unset($rawStreams, $tempRecords);
-
-            echo sprintf("Inserted %s records into temporary table\n", number_format($insertedCount));
         }
 
-        // Sync from temp to main streams table
-        echo "Syncing to main streams table...\n";
-        $syncedCount = $this->syncTempToStreams($userId, $providerId);
+        if (!empty($tempRecords)) {
+            $this->db->insert_many(
+                table: 'stream_temp',
+                data: $tempRecords,
+                ignore_duplicates: true,
+                batch_size: 1000
+            );
+            $insertedCount += count($tempRecords);
+        }
 
-        echo sprintf("Sync complete: %s streams processed\n", number_format($syncedCount));
-        return $syncedCount;
+        echo sprintf("Inserted %s records into temporary table\n", number_format($insertedCount));
     }
 
-    private function syncTempToStreams(int $userId, int $providerId): int
+    private function syncTempToStreams(array $scope, array $otherScope): int
     {
         $existingStreams = $this->db->get_all(
             table: 'streams',
             columns: ['id', 's_type_id', 's_orig_name', 's_stream_uri'],
-            where: [
-                new WhereClause('u_id', $userId, ComparisonOperator::EQ),
-                new WhereClause('p_id', $providerId, ComparisonOperator::EQ)
-            ]
+            where: $scope
         );
 
         // Build lookups for exact pairs and for matching existing rows after a provider change
@@ -185,13 +183,11 @@ class SyncEngine
             $existingByUri[$typeKey][$s['s_stream_uri']][] = $s;
             $existingByPair[$s['s_orig_name']][$s['s_stream_uri']] ??= $s;
         }
+        unset($existingStreams);
 
         $tempStreams = $this->db->get_all(
             table: 'stream_temp',
-            where: [
-                new WhereClause('u_id', $userId, ComparisonOperator::EQ),
-                new WhereClause('p_id', $providerId, ComparisonOperator::EQ)
-            ]
+            where: $scope
         );
 
         //$tempStreams = array_filter($tempStreams, fn($s) => (int)($s['s_type_id'] ?? 0) !== 4);
@@ -200,6 +196,18 @@ class SyncEngine
             echo "No streams in temporary table\n";
             return 0;
         }
+
+        // Keep exact matches for streams manually moved to another type
+        $pendingPairs = [];
+        foreach ($tempStreams as $temp) {
+            $name = $temp['s_orig_name'];
+            $uri = $temp['s_stream_uri'];
+            if (!isset($existingByPair[$name][$uri])) {
+                $pendingPairs[$name][$uri] = true;
+            }
+        }
+        $this->findMovedStreams($otherScope, $pendingPairs, $existingByPair);
+        unset($pendingPairs);
 
         $uriUpdates = [];
         $nameUpdates = [];
@@ -325,8 +333,8 @@ class SyncEngine
                 //    continue;
                 //}
                 $insertRecords[] = [
-                    'u_id' => $userId,
-                    'p_id' => $providerId,
+                    'u_id' => $data['u_id'],
+                    'p_id' => $data['p_id'],
                     's_type_id' => $data['s_type_id'],
                     's_active' => 0,
                     's_channel' => '0',
@@ -349,16 +357,38 @@ class SyncEngine
             echo sprintf("Inserted %s new streams\n", number_format(count($inserts)));
         }
 
-        // Clear temp table after sync
-        echo "Cleaning up temporary table...\n";
-        $this->db->delete(
-            table: 'stream_temp',
-            where: [
-                new WhereClause('u_id', $userId, ComparisonOperator::EQ),
-                new WhereClause('p_id', $providerId, ComparisonOperator::EQ)
-            ]
-        );
-
         return count($uriUpdates) + count($nameUpdates) + count($inserts);
+    }
+
+    private function findMovedStreams(array $scope, array &$pendingPairs, array &$existingByPair): void
+    {
+        $lastId = 0;
+        $chunkSize = 1000;
+        while ($pendingPairs) {
+            $rows = $this->db->get_all(
+                table: 'streams',
+                columns: ['id', 's_orig_name', 's_stream_uri'],
+                where: [...$scope, new WhereClause('id', $lastId, ComparisonOperator::GT)],
+                order_by: [new OrderByClause('id')],
+                limit: $chunkSize
+            );
+
+            foreach ($rows ?? [] as $row) {
+                $lastId = $row['id'];
+                $name = $row['s_orig_name'];
+                $uri = $row['s_stream_uri'];
+                if (isset($pendingPairs[$name][$uri])) {
+                    $existingByPair[$name][$uri] = $row;
+                    unset($pendingPairs[$name][$uri]);
+                    if (empty($pendingPairs[$name])) {
+                        unset($pendingPairs[$name]);
+                    }
+                }
+            }
+
+            if (count($rows ?? []) < $chunkSize) {
+                break;
+            }
+        }
     }
 }

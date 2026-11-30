@@ -38,50 +38,46 @@ class XtremeCodesProvider extends BaseProvider
         $this->streamVod = "{$this->domain}/movie/{$this->username}/{$this->password}/%s.%s";
     }
 
-    public function fetchStreams(bool $skipVod = false): array
+    public function fetchStreams(?int $type = null): array
     {
         echo "Fetching streams from Xtreme Codes API...\n";
+
+        $sources = [
+            0 => [$this->apiLive, 'live'],
+            4 => [$this->apiVod, 'VOD'],
+            10 => [$this->apiSeries, 'series'],
+        ];
+        $this->loadCategories($type);
+
+        // A sync batch fetches only its own listing and reports any fetch failure
+        if ($type !== null) {
+            [$url, $label] = $sources[$type];
+            return $this->fetchListing($url, $type, $label);
+        }
+
+        // Existing callers still get an aggregate listing
         $allStreams = [];
-
-        // load in the categories
-        $this->loadCategories($skipVod);
-
-        // Fetch Live Streams
-        try {
-            echo "Fetching live streams...\n";
-            $liveStreams = $this->fetchApi($this->apiLive, 0);
-            echo sprintf("Retrieved %s live streams\n", number_format(count($liveStreams)));
-            $allStreams = [...$allStreams, ...$liveStreams];
-            sleep(1);
-        } catch (\Exception $e) {
-            echo "⚠️  Error fetching live streams: {$e->getMessage()}\n";
-        }
-
-        if (!$skipVod) {
-            // Fetch VOD Streams
+        foreach ($sources as $streamType => [$url, $label]) {
             try {
-                echo "Fetching VOD streams...\n";
-                $vodStreams = $this->fetchApi($this->apiVod, 4);
-                echo sprintf("Retrieved %s VOD streams\n", number_format(count($vodStreams)));
-                $allStreams = [...$allStreams, ...$vodStreams];
-                sleep(1);
+                $allStreams = [...$allStreams, ...$this->fetchListing($url, $streamType, $label)];
+                if ($streamType !== 10) {
+                    sleep(1);
+                }
             } catch (\Exception $e) {
-                echo "⚠️  Error fetching VOD streams: {$e->getMessage()}\n";
+                echo "⚠️  Error fetching {$label} streams: {$e->getMessage()}\n";
             }
-        }
-
-        // Fetch Series
-        try {
-            echo "Fetching series...\n";
-            $seriesStreams = $this->fetchApi($this->apiSeries, 10);
-            echo sprintf("Retrieved %s series\n", number_format(count($seriesStreams)));
-            $allStreams = [...$allStreams, ...$seriesStreams];
-        } catch (\Exception $e) {
-            echo "⚠️  Error fetching series: {$e->getMessage()}\n";
         }
 
         echo sprintf("Total streams retrieved: %s\n", number_format(count($allStreams)));
         return $allStreams;
+    }
+
+    private function fetchListing(string $url, int $type, string $label): array
+    {
+        echo "Fetching {$label} streams...\n";
+        $streams = $this->fetchApi($url, $type);
+        echo sprintf("Retrieved %s {$label} streams\n", number_format(count($streams)));
+        return $streams;
     }
 
     private function fetchApi(string $url, int $streamType): array
@@ -140,7 +136,7 @@ class XtremeCodesProvider extends BaseProvider
 
             $name = $item['name'] ?? '';
             $typeId = $streamType;
-            if ($streamType !== 10 && str_contains(strtolower($name), '24/7')) {
+            if ($streamType === 0 && str_contains(strtolower($name), '24/7')) {
                 $typeId = 5;
                 $item['category_name'] = '24/7 Channels';
             }
@@ -170,7 +166,7 @@ class XtremeCodesProvider extends BaseProvider
         return $streams;
     }
 
-    private function loadCategories(bool $skipVod): void
+    private function loadCategories(?int $type): void
     {
         $sources = [
             0 => $this->apiLiveCats,
@@ -181,7 +177,7 @@ class XtremeCodesProvider extends BaseProvider
         foreach ($sources as $typeId => $url) {
             $this->categoryMaps[$typeId] = [];
 
-            if ($skipVod && $typeId === 4) {
+            if ($type !== null && $typeId !== $type) {
                 continue;
             }
 

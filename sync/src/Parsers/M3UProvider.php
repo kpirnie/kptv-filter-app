@@ -6,14 +6,19 @@ namespace Kptv\IptvSync\Parsers;
 
 class M3UProvider extends BaseProvider
 {
-    public function fetchStreams(bool $skipVod = false): array
+    public function fetchStreams(?int $type = null): array
     {
+        // the playlist parser has live, 24/7 and VOD rows, with no series catalog
+        if ($type === 10) {
+            return [];
+        }
+
         $content = $this->makeRequest($this->domain);
-        $streams = $this->parseM3u($content);
+        $streams = $this->parseM3u($content, $type);
         return $streams;
     }
 
-    private function parseM3u(string $content): array
+    private function parseM3u(string $content, ?int $type): array
     {
         $streams = [];
         $content = str_replace(["\r\n", "\r"], "\n", $content);
@@ -52,10 +57,12 @@ class M3UProvider extends BaseProvider
 
                 if ($url !== '' && $info['name'] !== '') {
                     $streamType = $this->determineStreamType($url, $info);
-                    // we want to skip VOD
-                    //if($streamType === 4){
-                    //    continue;
-                    //}
+                    // 24/7 entries are part of the live batch
+                    $batchType = $streamType === 5 ? 0 : $streamType;
+                    if ($type !== null && $type !== $batchType) {
+                        $i++;
+                        continue;
+                    }
                     $streams[] = [
                         's_type_id' => $streamType,
                         's_orig_name' => $info['name'],

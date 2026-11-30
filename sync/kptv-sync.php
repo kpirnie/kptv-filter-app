@@ -40,7 +40,7 @@ class IptvSyncApp
     private EpisodeSync $episodeSync;
     private GroupBackfill $groupBackfill;
 
-    public function __construct(array $ignoreFields = [], bool $debug = false, bool $checkAll = false, bool $force = false, bool $skipVod = false)
+    public function __construct(array $ignoreFields = [], bool $debug = false, bool $checkAll = false, bool $force = false)
     {
         // Get database configuration from main app config file directly
         // to avoid any caching issues
@@ -76,37 +76,42 @@ class IptvSyncApp
         );
 
         $this->providerManager = new ProviderManager($this->db);
-        $this->syncEngine = new SyncEngine($this->db, [], $skipVod);
+        $this->syncEngine = new SyncEngine($this->db, []);
         $this->missingChecker = new MissingChecker($this->db, $checkAll);
         $this->fixupEngine = new FixupEngine($this->db, $ignoreFields);
         $this->episodeSync = new EpisodeSync($this->db, $force);
         $this->groupBackfill = new GroupBackfill($this->db);
     }
 
-    public function runSync(?int $userId = null, ?int $providerId = null): void
+    public function runSync(?int $userId, ?int $providerId, array $batches): int
     {
         $providers = $this->providerManager->getProviders($userId, $providerId);
 
         if (empty($providers)) {
             echo "No providers found\n";
-            return;
+            return 0;
         }
 
         $totalSynced = 0;
         $totalErrors = 0;
 
         foreach ($providers as $provider) {
-            try {
-                echo "Syncing provider {$provider['id']} - {$provider['sp_name']}\n";
-                $count = $this->syncEngine->syncProvider($provider);
-                $totalSynced += $count;
+            echo "Syncing provider {$provider['id']} - {$provider['sp_name']}\n";
+            $providerFailed = false;
 
+            foreach ($batches as $type => $label) {
+                try {
+                    echo "Syncing {$label} streams...\n";
+                    $totalSynced += $this->syncEngine->syncProvider($provider, $type);
+                } catch (\Exception $e) {
+                    $providerFailed = true;
+                    $totalErrors++;
+                    echo "Error syncing {$label} for provider {$provider['id']}: {$e->getMessage()}\n";
+                }
+            }
+
+            if (!$providerFailed) {
                 $this->providerManager->updateLastSynced($provider['id']);
-
-                unset($count);
-            } catch (\Exception $e) {
-                $totalErrors++;
-                echo "Error syncing provider {$provider['id']}: {$e->getMessage()}\n";
             }
 
             // Force garbage collection at the end of each iteration
@@ -120,6 +125,7 @@ class IptvSyncApp
         echo "Streams synced: {$totalSynced}\n";
         echo "Errors: {$totalErrors}\n";
         echo str_repeat('=', 60) . "\n\n";
+        return $totalErrors > 0 ? 1 : 0;
     }
 
     public function runEpisodes(?int $userId = null, ?int $providerId = null): void
@@ -299,7 +305,10 @@ Options:
   --ignore <fields>     Fields to ignore during fixup (comma-separated)
                         Available: tvg_id, logo, tvg_group, name, channel
   --force               Refresh all episode data, ignoring last_modified (episodes only)
-  --skip-vod            Skip VOD (type 4) streams during sync
+  --sync-ls             Sync Live (including 24/7) and Series, the default
+  --live-only           Sync Live and 24/7 only
+  --series-only         Sync Series only
+  --vod-only            Sync VOD only
   --help                Show this help
 
 Examples:
@@ -324,6 +333,12 @@ try {
     // Manually parse arguments to support options anywhere in the command line
     $action = null;
     $options = [];
+    $syncModes = [
+        '--sync-ls' => [0 => 'Live', 10 => 'Series'],
+        '--live-only' => [0 => 'Live'],
+        '--series-only' => [10 => 'Series'],
+        '--vod-only' => [4 => 'VOD'],
+    ];
 
     for ($i = 1; $i < count($argv); $i++) {
         $arg = $argv[$i];
@@ -338,14 +353,17 @@ try {
             $options['user-id'] = $argv[++$i];
         } elseif ($arg === '--force') {
             $options['force'] = true;
-        } elseif ($arg === '--skip-vod') {
-            $options['skip-vod'] = true;
+        } elseif (isset($syncModes[$arg])) {
+            $options['sync-modes'][$arg] = true;
         } elseif ($arg === '--provider-id' && isset($argv[$i + 1])) {
             $options['provider-id'] = $argv[++$i];
         } elseif ($arg === '--ignore' && isset($argv[$i + 1])) {
             $options['ignore'] = $argv[++$i];
-        } elseif ($arg[0] !== '-' && $action === null) {
+        } elseif ($arg !== '' && $arg[0] !== '-' && $action === null) {
             $action = $arg;
+        } else {
+            echo "Error: Unexpected argument '{$arg}'\n";
+            exit(1);
         }
     }
 
@@ -366,7 +384,12 @@ try {
     $userId = isset($options['user-id']) ? (int) $options['user-id'] : null;
     $providerId = isset($options['provider-id']) ? (int) $options['provider-id'] : null;
     $force = isset($options['force']);
-    $skipVod = isset($options['skip-vod']);
+    $selectedModes = array_keys($options['sync-modes'] ?? []);
+    if (count($selectedModes) > 1 || ($selectedModes && $action !== 'sync')) {
+        echo "Error: Select one sync mode and use it with the sync action\n";
+        exit(1);
+    }
+    $batches = $syncModes[$selectedModes[0] ?? '--sync-ls'];
 
     // Process ignore fields (only applies to fixup)
     $ignoreFields = [];
@@ -404,14 +427,12 @@ try {
         echo "Note: --force only applies to episodes action\n";
     }
 
-    if ($skipVod && $action !== 'sync') {
-        echo "Note: --skip-vod only applies to sync action\n";
+    $app = new IptvSyncApp($ignoreFields, $debug, $checkAll, $force);
+    if ($action === 'sync') {
+        exit($app->runSync($userId, $providerId, $batches));
     }
 
-    $app = new IptvSyncApp($ignoreFields, $debug, $checkAll, $force, $skipVod);
-
     match ($action) {
-        'sync' => $app->runSync($userId, $providerId),
         'testmissing' => $app->runTestMissing($userId, $providerId),
         'fixup' => $app->runFixup($userId, $providerId),
         'cleanup' => $app->runCleanup(),
