@@ -113,6 +113,23 @@ class CurlClient
                 $body  = curl_multi_getcontent($done);
                 $errno = curl_errno($done);
 
+// Capture response diagnostics without exposing provider credentials
+$httpCode = curl_getinfo($done, CURLINFO_HTTP_CODE);
+$error = curl_error($done);
+
+echo sprintf(
+    "  Request %s: HTTP %d, cURL errno %d, %s bytes received\n",
+    $doneKey,
+    $httpCode,
+    $errno,
+    number_format(strlen((string)$body))
+);
+
+// Report transport errors without exposing request URLs
+if ($errno !== 0) {
+    echo "  cURL error: " . curl_strerror($errno) . "\n";
+}
+
                 $results[$doneKey] = ($errno === 0 && $body !== false) ? $body : '';
 
                 curl_multi_remove_handle($multi, $done);
