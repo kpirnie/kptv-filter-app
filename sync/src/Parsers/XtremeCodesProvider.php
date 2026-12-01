@@ -254,6 +254,31 @@ class XtremeCodesProvider extends BaseProvider
 
         foreach ($this->makeMultiRequest($urls) as $seriesId => $body) {
             $data = json_decode((string)$body, true);
+
+// Report JSON decoding errors
+if (json_last_error() !== JSON_ERROR_NONE) {
+    echo "  Series {$seriesId}: JSON error - " . json_last_error_msg() . "\n";
+} elseif (!is_array($data)) {
+    echo "  Series {$seriesId}: Unexpected response type\n";
+} else {
+    // Report returned response keys and episode counts
+    $seasons = $data['episodes'] ?? [];
+    $episodeCount = 0;
+
+    if (is_array($seasons)) {
+        foreach ($seasons as $episodes) {
+            $episodeCount += is_array($episodes) ? count($episodes) : 0;
+        }
+    }
+
+    echo sprintf(
+        "  Series %s: Keys [%s], %d episodes found\n",
+        $seriesId,
+        implode(', ', array_keys($data)),
+        $episodeCount
+    );
+}
+
             $out[(string)$seriesId] = is_array($data) ? $data : [];
         }
 
