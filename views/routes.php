@@ -117,8 +117,8 @@ $middlewareDefinitions = [
         $ip       = \KPT\Http::getUserIp();
         $userId   = \KPTV_User::get_current_user()->id ?? 'anon';
         $cacheKey = 'api_rl_' . md5($ip . $userId);
-        $limit    = 120; // max attempts
-        $window   = 60;  // 1 minute
+        $limit    = 4096; // max attempts
+        $window   = 15;  // 1 minute
 
         $attempts = \KPT\Cache::get($cacheKey) ?: 0;
 
