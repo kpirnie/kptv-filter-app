@@ -20,8 +20,10 @@ class EpisodeSync
         private readonly bool $force = false
     ) {}
 
-    public function syncProvider(array $provider): int
+    /** @return array{episodes: int, errors: int} */
+    public function syncProvider(array $provider): array
     {
+        $totals = ['episodes' => 0, 'errors' => 0];
         $providerId = (int)$provider['id'];
         $userId = (int)$provider['u_id'];
 
@@ -29,7 +31,7 @@ class EpisodeSync
 
         if (!$parser instanceof XtremeCodesProvider) {
             echo "Not an Xtreme Codes provider - skipping\n";
-            return 0;
+            return $totals;
         }
 
         $parents = $this->db->get_all(
@@ -45,7 +47,7 @@ class EpisodeSync
 
         if (empty($parents)) {
             echo "No active series for this provider\n";
-            return 0;
+            return $totals;
         }
 
         echo sprintf("Found %s active series\n", number_format(count($parents)));
@@ -74,20 +76,21 @@ class EpisodeSync
 
         if (empty($stale)) {
             echo "All series episode lists are current\n";
-            return 0;
+            return $totals;
         }
 
         echo sprintf("Refreshing episodes for %s series\n", number_format(count($stale)));
 
-        $total = 0;
-
         foreach (array_chunk(array_keys($stale), self::CHUNK) as $batch) {
-            foreach ($parser->fetchSeriesInfo($batch) as $seriesId => $info) {
-                if (empty($info['episodes']) || !is_array($info['episodes'])) {
+            $seriesInfo = $parser->fetchSeriesInfo($batch);
+            $totals['errors'] += count($batch) - count($seriesInfo);
+
+            foreach ($seriesInfo as $seriesId => $info) {
+                if (empty($info['episodes'])) {
                     continue;
                 }
 
-                $total += $this->writeEpisodes(
+                $totals['episodes'] += $this->writeEpisodes(
                     $userId,
                     $providerId,
                     $stale[$seriesId]['id'],
@@ -97,11 +100,11 @@ class EpisodeSync
                 );
             }
 
-            echo sprintf("  %s episodes written...\n", number_format($total));
+            echo sprintf("  %s episodes written...\n", number_format($totals['episodes']));
             gc_collect_cycles();
         }
 
-        return $total;
+        return $totals;
     }
 
     private function writeEpisodes(

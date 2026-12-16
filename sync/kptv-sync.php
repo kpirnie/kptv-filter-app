@@ -128,13 +128,13 @@ class IptvSyncApp
         return $totalErrors > 0 ? 1 : 0;
     }
 
-    public function runEpisodes(?int $userId = null, ?int $providerId = null): void
+    public function runEpisodes(?int $userId = null, ?int $providerId = null): int
     {
         $providers = $this->providerManager->getProviders($userId, $providerId);
 
         if (empty($providers)) {
             echo "No providers found\n";
-            return;
+            return 0;
         }
 
         $totalEpisodes = 0;
@@ -143,7 +143,9 @@ class IptvSyncApp
         foreach ($providers as $provider) {
             try {
                 echo "Syncing episodes for provider {$provider['id']} - {$provider['sp_name']}\n";
-                $totalEpisodes += $this->episodeSync->syncProvider($provider);
+                $result = $this->episodeSync->syncProvider($provider);
+                $totalEpisodes += $result['episodes'];
+                $totalErrors += $result['errors'];
             } catch (\Exception $e) {
                 $totalErrors++;
                 echo "Error syncing episodes for provider {$provider['id']}: {$e->getMessage()}\n";
@@ -159,6 +161,7 @@ class IptvSyncApp
         echo "Episodes synced: {$totalEpisodes}\n";
         echo "Errors: {$totalErrors}\n";
         echo str_repeat('=', 60) . "\n\n";
+        return $totalErrors > 0 ? 1 : 0;
     }
 
     public function runRegroup(?int $userId = null, ?int $providerId = null, bool $skipVod = false): void
@@ -439,12 +442,14 @@ try {
     if ($action === 'sync') {
         exit($app->runSync($userId, $providerId, $batches));
     }
+    if ($action === 'episodes') {
+        exit($app->runEpisodes($userId, $providerId));
+    }
 
     match ($action) {
         'testmissing' => $app->runTestMissing($userId, $providerId),
         'fixup' => $app->runFixup($userId, $providerId),
         'cleanup' => $app->runCleanup(),
-        'episodes' => $app->runEpisodes($userId, $providerId),
         'regroup' => $app->runRegroup($userId, $providerId, $skipVod),
     };
 } catch (\Exception $e) {

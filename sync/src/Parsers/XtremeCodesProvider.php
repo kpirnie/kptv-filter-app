@@ -251,35 +251,42 @@ class XtremeCodesProvider extends BaseProvider
         }
 
         $out = [];
+        $responses = $this->makeMultiRequest($urls, ['User-Agent: VLC/3.0.21 LibVLC/3.0.21']);
 
-        foreach ($this->makeMultiRequest($urls) as $seriesId => $body) {
-            $data = json_decode((string)$body, true);
+        foreach (array_keys($urls) as $seriesId) {
+            $response = $responses[$seriesId] ?? null;
 
-// Report JSON decoding errors
-if (json_last_error() !== JSON_ERROR_NONE) {
-    echo "  Series {$seriesId}: JSON error - " . json_last_error_msg() . "\n";
-} elseif (!is_array($data)) {
-    echo "  Series {$seriesId}: Unexpected response type\n";
-} else {
-    // Report returned response keys and episode counts
-    $seasons = $data['episodes'] ?? [];
-    $episodeCount = 0;
+            if ($response === null) {
+                $error = 'No cURL response';
+            } elseif ($response['result'] !== CURLE_OK) {
+                $code = $response['result'];
+                $error = "cURL {$code} - " . curl_strerror($code);
+            } else {
+                $status = $response['status'];
+                $body = $response['body'];
 
-    if (is_array($seasons)) {
-        foreach ($seasons as $episodes) {
-            $episodeCount += is_array($episodes) ? count($episodes) : 0;
-        }
-    }
+                if ($status < 200 || $status >= 300) {
+                    $error = "Unexpected HTTP status {$status}";
+                } elseif ($body === '') {
+                    $error = "HTTP {$status} - empty response";
+                } else {
+                    $data = json_decode($body, true);
 
-    echo sprintf(
-        "  Series %s: Keys [%s], %d episodes found\n",
-        $seriesId,
-        implode(', ', array_keys($data)),
-        $episodeCount
-    );
-}
+                    if (json_last_error() !== JSON_ERROR_NONE) {
+                        $error = "HTTP {$status} - invalid JSON (" . strlen($body) . " bytes): "
+                            . json_last_error_msg();
+                    } elseif (is_array($data['episodes'] ?? null)) {
+                        $out[$seriesId] = $data;
+                        continue;
+                    } elseif (is_array($data) && array_key_exists('detail', $data)) {
+                        $error = "HTTP {$status} - provider returned detail without episodes";
+                    } else {
+                        $error = "HTTP {$status} - missing or invalid episode list";
+                    }
+                }
+            }
 
-            $out[(string)$seriesId] = is_array($data) ? $data : [];
+            echo "  Series {$seriesId}: {$error}\n";
         }
 
         return $out;
