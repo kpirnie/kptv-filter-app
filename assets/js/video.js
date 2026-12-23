@@ -28,7 +28,6 @@ class MultiFormatPlayer {
      * Main entry point to play a stream
      */
     async play(url, options = {}) {
-        console.log('Play method called with URL:', url);
 
         this.originalUrl = url;
         const useProxy = options.useProxy !== false;
@@ -40,7 +39,6 @@ class MultiFormatPlayer {
         this.cleanup();
 
         const streamType = this.detectStreamType(url);
-        console.log(`Attempting to play: ${url}`);
         console.log(`Detected type: ${streamType}`);
 
         let success = false;
@@ -196,7 +194,6 @@ class MultiFormatPlayer {
         }
 
         const streamUrl = useProxy ? this.getProxiedUrl(m3u8Url) : m3u8Url;
-        console.log(`Trying HLS equivalent: ${m3u8Url}`);
 
         // Try HLS.js with the .m3u8 equivalent
         return await this.tryHLS(streamUrl);

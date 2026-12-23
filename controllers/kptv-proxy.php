@@ -9,358 +9,359 @@
 // no direct access
 defined('KPTV_PATH') || die('Direct Access is not allowed!');
 
-// Configuration
-define('ALLOWED_DOMAINS', (array)(KPTV::get_setting('proxy')?->allowed_domains ?? []));
-
-define('MAX_REDIRECTS', 5);
-define('STREAM_CHUNK_SIZE', 4096); // 4KB chunks for streaming
-define('PROXY_CONNECT_TIMEOUT', 5);
-define('PROXY_REQUEST_TIMEOUT', 12);
-define('PROXY_SSL_VERIFY', true);
-define('ALLOWED_HTTP_METHODS', ['GET', 'HEAD', 'OPTIONS']);
-define('MAX_PROXY_URL_LENGTH', 2048);
-
-/**
- * KPTV_Proxy
- * 
- * Live Stream Proxy for CORS bypass
- * Handles HLS, MPEG-TS, and live video streams
- * PHP 8.4 compatible - NO CACHING/DOWNLOADS
- */
 class KPTV_Proxy
 {
-    private string $url;
-    private string $requestMethod = 'GET';
+    private const MAX_REDIRECTS = 5;
+    private const MAX_URL_LENGTH = 2048;
+    private const MAX_PLAYLIST_SIZE = 2097152;
+    private const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
 
-    /**
-     * Main handler
-     */
+    private array $allowedOrigins = [];
+
     public function handleStreamPlayback(): void
     {
         try {
-
-            // Restrict methods to avoid abuse
-            $this->requestMethod = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
-            if (!in_array($this->requestMethod, ALLOWED_HTTP_METHODS, true)) {
-                header('Allow: ' . implode(', ', ALLOWED_HTTP_METHODS));
+            $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+            if ($method === 'OPTIONS') {
+                $this->sendHeaders();
+                header('Access-Control-Max-Age: 86400');
+                http_response_code(204);
+                return;
+            }
+            if (!in_array($method, ['GET', 'HEAD'], true)) {
+                header('Allow: GET, HEAD, OPTIONS');
                 $this->sendError('Method not allowed', 405);
                 return;
             }
 
-            // Handle OPTIONS request for CORS
-            if ($this->requestMethod === 'OPTIONS') {
-                $this->handleCorsOptions();
-                return;
-            }
-
-            // Get and validate URL
-            $this->url = \KPT\Sanitize::url($_GET['url']);
-            if ($this->url === '') {
+            $url = $_GET['url'] ?? null;
+            if (!is_string($url) || $url === '') {
                 $this->sendError('No URL provided', 400);
                 return;
             }
-
-            // check the length
-            if (strlen($this->url) > MAX_PROXY_URL_LENGTH) {
+            if (strlen($url) > self::MAX_URL_LENGTH) {
                 $this->sendError('URL too long', 414);
                 return;
             }
 
-            // parse the URL
-            $parsedUrl = parse_url($this->url);
-
-            // Handle OPTIONS request for CORS
-            if (isset($parsedUrl['user']) || isset($parsedUrl['pass'])) {
-                $this->sendError('Credentials in URL are not allowed', 400);
+            $user = KPTV_User::get_current_user();
+            if (!$user) {
+                $this->sendError('Authentication required', 401);
                 return;
             }
 
-            // Check domain whitelist if configured
-            if (!empty(ALLOWED_DOMAINS) && !$this->isDomainAllowed()) {
-                $this->sendError('Domain not allowed', 403);
-                return;
+            $this->loadAllowedOrigins((int)$user->id);
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
             }
 
-            // Determine content type and handle accordingly
-            $urlPath = parse_url($this->url, PHP_URL_PATH);
-            $extension = strtolower(pathinfo((string)$urlPath, PATHINFO_EXTENSION));
+            for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
+                $origin = $this->parseOrigin($url);
+                if (!$origin || !isset($this->allowedOrigins[$origin['url']])) {
+                    $this->sendError('Stream destination not allowed', 403);
+                    return;
+                }
 
-            // match the extension to determine how to handle the stream
-            match ($extension) {
-                'm3u8' => $this->handleM3U8(),
-                'ts' => $this->streamDirect('video/mp2t'),
-                default => $this->streamDirect(),
-            };
-        } catch (Exception $e) {
-            \KPT\Logger::error('Stream proxy error: ' . $e->getMessage());
-            $this->sendError('Proxy error', 500);
+                $addresses = $this->resolvePublicAddresses($origin['host']);
+                if (!$addresses) {
+                    $this->sendError('Stream destination not allowed', 403);
+                    return;
+                }
+
+                $redirect = $this->transfer($url, $origin, $addresses, $method === 'HEAD');
+                if ($redirect === null) {
+                    return;
+                }
+
+                $next = $this->parseOrigin($redirect);
+                if ($origin['scheme'] === 'https' && ($next['scheme'] ?? '') !== 'https') {
+                    $this->sendError('Stream redirect not allowed', 403);
+                    return;
+                }
+                $url = $redirect;
+            }
+
+            $this->sendError('Too many stream redirects', 502);
+        } catch (\Throwable $error) {
+            \KPT\Logger::error('Stream proxy request failed');
+            if (!headers_sent()) {
+                $this->sendError('Proxy error', 502);
+            }
         }
     }
 
-    /**
-     * Handle M3U8 playlist files (process URLs but don't cache)
-     */
-    private function handleM3U8(): void
+    private function loadAllowedOrigins(int $userId): void
     {
-
-        // setup the headers
-        $headers = [
-            'Connection'  => 'keep-alive',
-            'User-Agent'  => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            'Accept'      => 'application/vnd.apple.mpegurl, application/x-mpegURL, */*',
-        ];
-
-        // get the response and hold the content
-        $rsp = \KPT\Curl::safeGet($this->url, ['headers' => $headers]);
-        if (\KPT\Curl::retrieveResponseCode($rsp) != 200) {
-            return;
-        }
-        $content = \KPT\Curl::retrieveBody($rsp);
-
-        // Send response with appropriate headers
-        header('Access-Control-Allow-Origin: *');
-        header('Access-Control-Allow-Methods: GET, HEAD, OPTIONS');
-        header('Access-Control-Allow-Headers: Range, Origin, Content-Type');
-        header('Access-Control-Expose-Headers: Content-Length, Content-Range');
-        header('Content-Type: application/vnd.apple.mpegurl');
-        header('Cache-Control: no-cache, no-store, must-revalidate');
-        header('Pragma: no-cache');
-        header('Expires: 0');
-
-        // Process playlist - convert relative URLs to absolute via proxy
-        echo $this->processM3U8((string)$content);
-    }
-
-    /**
-     * Process M3U8 content to proxy URLs
-     */
-    private function processM3U8(string $content): string
-    {
-        $lines = explode("\n", $content);
-        $baseUrl = dirname($this->url) . '/';
-        $processed = [];
-
-        foreach ($lines as $line) {
-            $line = trim($line);
-
-            // Keep empty lines and comments as-is
-            if ($line === '' || str_starts_with($line, '#')) {
-                $processed[] = $line;
+        foreach ((array)(KPTV::get_setting('proxy')?->allowed_domains ?? []) as $entry) {
+            if (!is_string($entry)) {
                 continue;
             }
 
-            // Handle protocol-relative URLs
-            if (str_starts_with($line, '//')) {
-                $origin = parse_url($this->url);
-                $line = ($origin['scheme'] ?? 'https') . ':' . $line;
-            }
-
-            // Convert to absolute URL if relative
-            if (!filter_var($line, FILTER_VALIDATE_URL)) {
-                if (str_starts_with($line, '/')) {
-                    $parsed = parse_url($this->url);
-                    $line = ($parsed['scheme'] ?? 'https') . '://' . ($parsed['host'] ?? '') . $line;
-                } else {
-                    $line = $baseUrl . $line;
+            $urls = str_contains($entry, '://') ? [$entry] : ['https://' . $entry, 'http://' . $entry];
+            foreach ($urls as $url) {
+                $origin = $this->parseOrigin($url);
+                if ($origin) {
+                    $this->allowedOrigins[$origin['url']] = true;
                 }
             }
-
-            // Proxy the URL
-            $processed[] = '/proxy/stream?url=' . urlencode($line);
         }
 
-        return implode("\n", $processed);
-    }
+        $db = new \KPT\Database(KPTV::get_setting('database'));
+        $providers = $db->query('SELECT sp_domain FROM kptv_stream_providers WHERE u_id = ?')
+            ->bind([$userId])
+            ->many()
+            ->fetch();
 
-    /**
-     * Stream content directly without buffering
-     */
-    private function streamDirect(?string $forceContentType = null): void
-    {
-        // Build request headers
-        $requestHeaders = [];
-
-        // Pass through range header if present and valid
-        if (isset($_SERVER['HTTP_RANGE'])) {
-            $range = trim((string)$_SERVER['HTTP_RANGE']);
-            if (preg_match('/^bytes=\d*-\d*(,\d*-\d*)*$/', $range)) {
-                $requestHeaders[] = 'Range: ' . $range;
+        foreach ($providers ?: [] as $provider) {
+            $origin = $this->parseOrigin($provider->sp_domain);
+            if ($origin) {
+                $this->allowedOrigins[$origin['url']] = true;
             }
         }
-
-        // Add user agent
-        $requestHeaders[] = 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
-
-        // Initialize cURL
-        $ch = curl_init($this->url);
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => false,
-            CURLOPT_HEADER => false,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS => MAX_REDIRECTS,
-            CURLOPT_CONNECTTIMEOUT => PROXY_CONNECT_TIMEOUT,
-            CURLOPT_TIMEOUT => PROXY_REQUEST_TIMEOUT,
-            CURLOPT_BUFFERSIZE => STREAM_CHUNK_SIZE,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_SSL_VERIFYPEER => PROXY_SSL_VERIFY,
-            CURLOPT_SSL_VERIFYHOST => PROXY_SSL_VERIFY ? 2 : 0,
-            CURLOPT_HTTPHEADER => $requestHeaders,
-            CURLOPT_HEADERFUNCTION => [$this, 'captureResponseHeader'],
-            CURLOPT_WRITEFUNCTION => [$this, 'streamResponseBody'],
-            CURLOPT_NOPROGRESS => false,
-            CURLOPT_PROGRESSFUNCTION => [$this, 'checkAbort'],
-            CURLOPT_NOBODY => $this->requestMethod === 'HEAD',
-        ]);
-
-        // Disable output buffering for live streaming
-        while (ob_get_level() > 0) {
-            ob_end_clean();
-        }
-
-        // Set CORS headers first
-        header('Access-Control-Allow-Origin: *');
-        header('Access-Control-Allow-Methods: GET, HEAD, OPTIONS');
-        header('Access-Control-Allow-Headers: Range, Origin, Content-Type');
-        header('Access-Control-Expose-Headers: Content-Length, Content-Range');
-
-        // Prevent caching for live streams
-        header('Cache-Control: no-cache, no-store, must-revalidate');
-        header('Pragma: no-cache');
-        header('Expires: 0');
-
-        // Override content type if specified
-        if ($forceContentType) {
-            header('Content-Type: ' . $forceContentType);
-        }
-
-        // Execute the stream
-        curl_exec($ch);
-
-        if (curl_errno($ch)) {
-            \KPT\Logger::error('cURL error: ' . curl_error($ch));
-        }
-
-        curl_close($ch);
     }
 
-    /**
-     * Capture response headers from origin
-     */
-    private function captureResponseHeader($ch, string $header): int
+    /** @return array{url: string, scheme: string, host: string, port: int}|null */
+    private function parseOrigin(string $url): ?array
     {
-        $len = strlen($header);
-        $header = trim($header);
-
-        if ($header === '') {
-            return $len;
+        if (strlen($url) > self::MAX_URL_LENGTH || str_contains($url, '\\') || preg_match('/[\x00-\x20\x7f]/', $url)) {
+            return null;
         }
 
-        // Parse header
-        if (preg_match('/^HTTP\//', $header)) {
-            // Status line
-            $parts = explode(' ', $header, 3);
-            if (isset($parts[1])) {
-                http_response_code((int)$parts[1]);
+        $parts = parse_url($url);
+        $scheme = strtolower($parts['scheme'] ?? '');
+        if (!in_array($scheme, ['http', 'https'], true) || isset($parts['user']) || isset($parts['pass'])) {
+            return null;
+        }
+
+        $host = strtolower(trim($parts['host'] ?? '', '[]'));
+        $ip = filter_var($host, FILTER_VALIDATE_IP);
+        if (!$ip && (!filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) || !preg_match('/\.[a-z][a-z0-9-]*\z/', $host))) {
+            return null;
+        }
+
+        $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
+        if ($port < 1 || $port > 65535) {
+            return null;
+        }
+
+        $authority = str_contains($host, ':') ? '[' . $host . ']' : $host;
+        return ['url' => "{$scheme}://{$authority}:{$port}", 'scheme' => $scheme, 'host' => $host, 'port' => $port];
+    }
+
+    private function resolvePublicAddresses(string $host): array
+    {
+        if (filter_var($host, FILTER_VALIDATE_IP)) {
+            $addresses = [$host];
+        } else {
+            $records = dns_get_record($host, DNS_A | DNS_AAAA);
+            $addresses = array_merge(array_column($records ?: [], 'ip'), array_column($records ?: [], 'ipv6'));
+        }
+
+        // Use only globally routed addresses. Exclude IPv6 translation ranges as well.
+        return array_values(array_unique(array_filter($addresses, static function (string $ip): bool {
+            if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE)) {
+                return false;
+            }
+
+            $binary = inet_pton($ip);
+            return strlen($binary) === 4 || ((ord($binary[0]) & 0xe0) === 0x20 && !str_starts_with($binary, "\x20\x02"));
+        })));
+    }
+
+    /** Return the next URL only when the upstream response is a redirect. */
+    private function transfer(string $url, array $origin, array $addresses, bool $head): ?string
+    {
+        $extension = strtolower(pathinfo(parse_url($url, PHP_URL_PATH) ?? '', PATHINFO_EXTENSION));
+        $playlist = $extension === 'm3u8';
+        $fallbackType = $extension === 'ts' ? 'video/mp2t' : 'application/octet-stream';
+        $range = $_SERVER['HTTP_RANGE'] ?? '';
+        $headers = [];
+        if (!$playlist && is_string($range) && preg_match('/\Abytes=\d*-\d*(,\d*-\d*)*\z/', $range)) {
+            $headers[] = 'Range: ' . $range;
+        }
+
+        $responseStatus = 0;
+        $responseHeaders = [];
+        $body = '';
+        $started = false;
+        $tooLarge = false;
+        $ch = curl_init($url);
+        $options = [
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROXY => '',
+            CURLOPT_PROTOCOLS_STR => 'http,https',
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 12,
+            CURLOPT_BUFFERSIZE => 4096,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_NOBODY => $head,
+            CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$responseStatus, &$responseHeaders): int {
+                if (preg_match('~\AHTTP/\S+\s+(\d{3})~', $line, $match)) {
+                    $responseStatus = (int)$match[1];
+                    $responseHeaders = [];
+                } elseif (str_contains($line, ':')) {
+                    [$name, $value] = explode(':', $line, 2);
+                    $responseHeaders[strtolower(trim($name))] = trim($value);
+                }
+
+                return strlen($line);
+            },
+            CURLOPT_WRITEFUNCTION => function ($ch, string $chunk) use (
+                &$responseStatus, &$responseHeaders, &$playlist, &$body, &$started, &$tooLarge, $fallbackType
+            ): int {
+                if ($responseStatus < 200 || $responseStatus >= 300 || connection_aborted()) {
+                    return 0;
+                }
+
+                $playlist = $playlist || $this->isPlaylistType($responseHeaders['content-type'] ?? '');
+                if ($playlist) {
+                    if (strlen($body) + strlen($chunk) > self::MAX_PLAYLIST_SIZE) {
+                        $tooLarge = true;
+                        return 0;
+                    }
+                    $body .= $chunk;
+                } else {
+                    if (!$started) {
+                        $this->sendStreamHeaders($responseStatus, $responseHeaders, $fallbackType);
+                        $started = true;
+                        if (ob_get_level() > 0) {
+                            ob_flush();
+                        }
+                    }
+                    echo $chunk;
+                    if (ob_get_level() > 0) {
+                        ob_flush();
+                    }
+                    flush();
+                }
+
+                return strlen($chunk);
+            },
+        ];
+
+        if (!filter_var($origin['host'], FILTER_VALIDATE_IP)) {
+            $pinned = array_map(static fn (string $ip): string => str_contains($ip, ':') ? "[{$ip}]" : $ip, $addresses);
+            $options[CURLOPT_RESOLVE] = [sprintf('%s:%d:%s', $origin['host'], $origin['port'], implode(',', $pinned))];
+        }
+
+        if (!curl_setopt_array($ch, $options)) {
+            throw new \RuntimeException('Could not configure proxy transfer');
+        }
+
+        curl_exec($ch);
+        $error = curl_errno($ch);
+        $redirect = curl_getinfo($ch, CURLINFO_REDIRECT_URL);
+
+        if (in_array($responseStatus, self::REDIRECT_STATUSES, true) && is_string($redirect) && $redirect !== '') {
+            return $redirect;
+        }
+        if ($started || connection_aborted()) {
+            return null;
+        }
+        if ($responseStatus === 416 && isset($responseHeaders['content-range'])) {
+            $this->sendHeaders();
+            http_response_code(416);
+            header('Content-Range: ' . $responseHeaders['content-range']);
+            return null;
+        }
+        if ($error !== CURLE_OK || $responseStatus < 200 || $responseStatus >= 300) {
+            $this->sendError($tooLarge ? 'Playlist too large' : 'Could not load stream', 502);
+            return null;
+        }
+
+        if ($playlist || $this->isPlaylistType($responseHeaders['content-type'] ?? '')) {
+            $this->sendHeaders();
+            http_response_code($responseStatus);
+            header('Content-Type: application/vnd.apple.mpegurl');
+            if (!$head) {
+                echo $this->processPlaylist($body, $url, $origin['url']);
             }
         } else {
-            // Regular header
-            $parts = explode(':', $header, 2);
-            if (count($parts) === 2) {
-                $name = trim($parts[0]);
-                $value = trim($parts[1]);
+            $this->sendStreamHeaders($responseStatus, $responseHeaders, $fallbackType);
+        }
 
-                // Pass through certain headers
-                $passthrough = [
-                    'content-type',
-                    'content-length',
-                    'content-range',
-                    'accept-ranges',
-                    'etag',
-                    'last-modified',
-                ];
+        return null;
+    }
 
-                if (in_array(strtolower($name), $passthrough, true)) {
-                    header($name . ': ' . $value);
-                }
+    private function isPlaylistType(string $type): bool
+    {
+        return in_array(strtolower(trim(explode(';', $type, 2)[0])), [
+            'application/vnd.apple.mpegurl', 'application/x-mpegurl', 'audio/mpegurl', 'audio/x-mpegurl',
+        ], true);
+    }
+
+    private function processPlaylist(string $content, string $url, string $origin): string
+    {
+        $path = parse_url($url, PHP_URL_PATH) ?: '/';
+        $pathBase = substr($path, 0, strrpos($path, '/') + 1);
+        $scheme = parse_url($url, PHP_URL_SCHEME);
+
+        $proxyUrl = static function (string $uri) use ($origin, $scheme, $path, $pathBase): string {
+            if (str_starts_with($uri, '//')) {
+                $uri = $scheme . ':' . $uri;
+            } elseif (str_starts_with($uri, '/')) {
+                $uri = $origin . $uri;
+            } elseif (str_starts_with($uri, '?')) {
+                $uri = $origin . $path . $uri;
+            } elseif (!preg_match('/\A[a-z][a-z0-9+.-]*:/i', $uri)) {
+                $uri = $origin . $pathBase . $uri;
+            }
+
+            return preg_match('~\Ahttps?://~i', $uri) ? '/proxy/stream?url=' . rawurlencode($uri) : $uri;
+        };
+
+        $lines = explode("\n", $content);
+        foreach ($lines as &$line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+
+            $line = str_starts_with($line, '#')
+                ? preg_replace_callback('/\bURI="([^"]+)"/', static fn (array $match): string => 'URI="' . $proxyUrl($match[1]) . '"', $line)
+                : $proxyUrl($line);
+        }
+
+        return implode("\n", $lines);
+    }
+
+    private function sendStreamHeaders(int $status, array $headers, string $fallbackType): void
+    {
+        $this->sendHeaders();
+        http_response_code($status);
+
+        $type = $headers['content-type'] ?? '';
+        if (!preg_match('~\A(?:audio|video)/[a-z0-9.+-]+\z~i', $type)) {
+            $type = $fallbackType;
+        }
+        header('Content-Type: ' . $type);
+
+        foreach (['content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified'] as $name) {
+            if (isset($headers[$name])) {
+                header($name . ': ' . $headers[$name]);
             }
         }
-
-        return $len;
     }
 
-    /**
-     * Stream response body directly to client
-     */
-    private function streamResponseBody($ch, string $data): int
+    private function sendHeaders(): void
     {
-        if (connection_aborted()) {
-            return 0;
-        }
-
-        echo $data;
-        flush();
-
-        return strlen($data);
-    }
-
-    /**
-     * Check if connection was aborted
-     */
-    private function checkAbort($ch, $downloadTotal, $downloadNow, $uploadTotal, $uploadNow): int
-    {
-        if (connection_aborted()) {
-            return 1; // Abort cURL
-        }
-        return 0; // Continue
-    }
-
-    /**
-     * Handle CORS preflight OPTIONS request
-     */
-    private function handleCorsOptions(): void
-    {
+        header('Cache-Control: private, no-store');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Security-Policy: sandbox');
         header('Access-Control-Allow-Origin: *');
         header('Access-Control-Allow-Methods: GET, HEAD, OPTIONS');
         header('Access-Control-Allow-Headers: Range, Origin, Content-Type, Accept');
-        header('Access-Control-Max-Age: 86400');
-        header('Content-Length: 0');
-        http_response_code(204);
+        header('Access-Control-Expose-Headers: Content-Length, Content-Range');
     }
 
-    /**
-     * Check if domain is allowed
-     */
-    private function isDomainAllowed(): bool
+    private function sendError(string $message, int $status): void
     {
-        $host = parse_url($this->url, PHP_URL_HOST);
-
-        if (!is_string($host) || empty($host)) return false;
-
-        // always block private/loopback regardless of allowlist
-        $ip = gethostbyname($host);
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-            return false;
-        }
-
-        // if no allowlist configured, block everything for safety
-        if (empty(ALLOWED_DOMAINS)) return false;
-
-        return in_array($host, ALLOWED_DOMAINS, true);
-    }
-
-    /**
-     * Send error response
-     */
-    private function sendError(string $message, int $code): void
-    {
-        http_response_code($code);
+        $this->sendHeaders();
+        http_response_code($status);
         header('Content-Type: text/plain');
-        header('Access-Control-Allow-Origin: *');
         echo $message;
     }
 }
-
-// Initialize and run
-//$proxy = new LiveStreamProxy();
-//$proxy->handleStreamPlayback();
