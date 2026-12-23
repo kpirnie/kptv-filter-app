@@ -119,7 +119,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                 $this->providerId = $providerId;
             }
 
-            $result = $this->query('SELECT id FROM kptv_users WHERE export_token = ? AND u_active = 1')
+            $result = $this->query('CALL FindActiveUserByExportToken(?)')
                 ->bind([$token])
                 ->single()
                 ->fetch();

@@ -57,7 +57,6 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                 $this->outputM3UPlaylist($records, $which, $user);
             } catch (\Throwable $e) {
                 \KPT\Logger::error("User playlist generation failed", [
-                    'user' => $user,
                     'which' => $which,
                     'error' => $e->getMessage()
                 ]);
@@ -90,7 +89,6 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                 $this->outputM3UPlaylist($records, $which, $user);
             } catch (\Throwable $e) {
                 \KPT\Logger::error("Provider playlist generation failed", [
-                    'user' => $user,
                     'provider' => $provider,
                     'which' => $which,
                     'error' => $e->getMessage()
@@ -98,6 +96,20 @@ if (! class_exists('KPTV_Stream_Playlists')) {
 
                 $this->outputErrorResponse("Failed to generate playlist");
             }
+        }
+
+        private function findExportUserId(string $token): ?int
+        {
+            if (!preg_match('/\A[A-Za-z0-9_=-]{1,64}\z/', $token)) {
+                return null;
+            }
+
+            $result = $this->query('CALL FindActiveUserByExportToken(?)')
+                ->bind([$token])
+                ->single()
+                ->fetch();
+
+            return $result ? (int)$result->id : null;
         }
 
         /**
@@ -112,12 +124,8 @@ if (! class_exists('KPTV_Stream_Playlists')) {
         {
 
             // setup the provider and user
-            $result = $this->query('SELECT id FROM kptv_users WHERE export_token = ? AND u_active = 1')
-                ->bind([$user])
-                ->single()
-                ->fetch();
-            if (!$result) return false;
-            $user = $result->id;
+            $user = $this->findExportUserId($user);
+            if ($user === null) return false;
 
             // if we need to get all
             if ($which === 50) {
@@ -272,12 +280,8 @@ if (! class_exists('KPTV_Stream_Playlists')) {
         {
 
             // setup the provider and user
-            $result = $this->query('SELECT id FROM kptv_users WHERE export_token = ? AND u_active = 1')
-                ->bind([$user])
-                ->single()
-                ->fetch();
-            if (!$result) return false;
-            $user = $result->id;
+            $user = $this->findExportUserId($user);
+            if ($user === null) return false;
 
             // setup the query to run
             $sql = 'SELECT
