@@ -26,62 +26,53 @@ class M3UProvider extends BaseProvider
     private function parseM3u(string $content, ?int $type): array
     {
         $streams = [];
-        $content = str_replace(["\r\n", "\r"], "\n", $content);
-        $lines = explode("\n", $content);
-        $i = 0;
+        $pending = null;
+        $size = strlen($content);
 
-        while ($i < count($lines)) {
-            $line = trim($lines[$i]);
+        for ($offset = 0; $offset < $size;) {
+            $length = strcspn($content, "\r\n", $offset);
+            $line = trim(substr($content, $offset, $length));
+            $offset += $length;
+            if ($offset < $size) {
+                $offset += strspn($content, "\r\n", $offset);
+            }
 
             if (str_starts_with($line, '#EXTINF:')) {
-                $info = $this->parseExtinfLine($line);
-
-                $i++;
-                $url = '';
-
-                while ($i < count($lines)) {
-                    $nextLine = trim($lines[$i]);
-
-                    // next entry started before we got a url, so this one is invalid
-                    if (str_starts_with($nextLine, '#EXTINF:')) {
-                        throw new \RuntimeException('M3U playlist entry is missing its stream URL');
-                    }
-
-                    // skip blanks and other directives
-                    if ($nextLine === '' || str_starts_with($nextLine, '#')) {
-                        $i++;
-                        continue;
-                    }
-
-                    // only accept valid stream urls
-                    if (preg_match('#^(?:https?|rtmp|rmmps|rtsp|srt)://.+#i', $nextLine)) {
-                        $url = $nextLine;
-                    }
-                    break;
+                if ($pending !== null) {
+                    throw new \RuntimeException('M3U playlist entry is missing its stream URL');
                 }
 
-                if ($url === '' || $info['name'] === '') {
-                    throw new \RuntimeException('M3U playlist contains an incomplete stream entry');
-                }
+                $pending = $this->parseExtinfLine($line);
+                continue;
+            }
 
-                $streamType = $this->determineStreamType($url, $info);
-                // 24/7 entries are part of the live batch
-                $batchType = $streamType === 5 ? 0 : $streamType;
-                if ($type !== null && $type !== $batchType) {
-                    $i++;
-                    continue;
-                }
+            if ($pending === null || $line === '' || str_starts_with($line, '#')) {
+                continue;
+            }
+
+            if ($pending['name'] === '' || !preg_match('#^(?:https?|rtmps?|rmmps|rtsp|srt)://.+#i', $line)) {
+                throw new \RuntimeException('M3U playlist contains an incomplete stream entry');
+            }
+
+            $streamType = $this->determineStreamType($line, $pending);
+            // 24/7 entries are part of the live batch.
+            $batchType = $streamType === 5 ? 0 : $streamType;
+            if ($type === null || $type === $batchType) {
                 $streams[] = [
                     's_type_id' => $streamType,
-                    's_orig_name' => $info['name'],
-                    's_stream_uri' => $url,
-                    's_tvg_id' => $info['tvg_id'],
-                    's_tvg_group' => $info['group'],
-                    's_tvg_logo' => $info['logo'],
-                    's_extras' => null
+                    's_orig_name' => $pending['name'],
+                    's_stream_uri' => $line,
+                    's_tvg_id' => $pending['tvg_id'],
+                    's_tvg_group' => $pending['group'],
+                    's_tvg_logo' => $pending['logo'],
+                    's_extras' => null,
                 ];
             }
-            $i++;
+            $pending = null;
+        }
+
+        if ($pending !== null) {
+            throw new \RuntimeException('M3U playlist entry is missing its stream URL');
         }
 
         return $streams;
@@ -89,29 +80,75 @@ class M3UProvider extends BaseProvider
 
     private function parseExtinfLine(string $line): array
     {
-        $info = ['name' => '', 'tvg_id' => null, 'logo' => null, 'group' => null];
+        $metadata = substr($line, strlen('#EXTINF:'));
+        $separator = $this->findTitleSeparator($metadata);
+        $attributes = $separator === null ? $metadata : substr($metadata, 0, $separator);
+        $title = $separator === null ? '' : trim(substr($metadata, $separator + 1));
 
-        if (preg_match('/tvg-id="([^"]*)"/', $line, $m)) {
-            $info['tvg_id'] = $m[1] ?: null;
+        $pattern = <<<'REGEX'
+~(?:^|\s)([a-z0-9_-]+)\s*=\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^\s"']+))~i
+REGEX;
+        preg_match_all($pattern, $attributes, $matches, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
+
+        $values = [];
+        foreach ($matches as [, $name, $doubleQuoted, $singleQuoted, $bare]) {
+            if ($doubleQuoted !== null) {
+                $value = strtr($doubleQuoted, ['\\"' => '"', '\\\\' => '\\']);
+            } elseif ($singleQuoted !== null) {
+                $value = strtr($singleQuoted, ["\\'" => "'", '\\\\' => '\\']);
+            } else {
+                $value = $bare;
+            }
+
+            $values[strtolower($name)] ??= $value;
         }
 
-        if (preg_match('/tvg-name="([^"]*)"/', $line, $m)) {
-            $info['name'] = trim($m[1]);
+        // Keep tvg-name as the provider identity used by sync and its existing filters.
+        $name = trim($values['tvg-name'] ?? '');
+
+        return [
+            'name' => $name !== '' ? $name : $title,
+            'tvg_id' => ($values['tvg-id'] ?? '') !== '' ? $values['tvg-id'] : null,
+            'group' => ($values['group-title'] ?? '') !== '' ? $values['group-title'] : null,
+            'logo' => ($values['tvg-logo'] ?? '') !== '' ? $values['tvg-logo'] : null,
+        ];
+    }
+
+    private function findTitleSeparator(string $metadata): ?int
+    {
+        $quote = null;
+        $previous = '';
+        $length = strlen($metadata);
+
+        for ($index = 0; $index < $length; $index++) {
+            $character = $metadata[$index];
+            if ($quote !== null) {
+                if ($character === '\\' && $index + 1 < $length) {
+                    $index++;
+                } elseif ($character === $quote) {
+                    $quote = null;
+                    $previous = $character;
+                }
+                continue;
+            }
+
+            if ($character === ',') {
+                return $index;
+            }
+
+            if ($previous === '=' && ($character === '"' || $character === "'")) {
+                $quote = $character;
+            }
+            if (!ctype_space($character)) {
+                $previous = $character;
+            }
         }
 
-        if (preg_match('/tvg-logo="([^"]*)"/', $line, $m)) {
-            $info['logo'] = $m[1] ?: null;
+        if ($quote !== null) {
+            throw new \RuntimeException('M3U playlist contains an unterminated attribute');
         }
 
-        if (preg_match('/group-title="([^"]*)"/', $line, $m)) {
-            $info['group'] = $m[1] ?: null;
-        }
-
-        if (empty($info['name']) && preg_match('/,\s*(.+?)\s*$/', $line, $m)) {
-            $info['name'] = trim($m[1]);
-        }
-
-        return $info;
+        return null;
     }
 
     private function determineStreamType(string $url, array $info): int
