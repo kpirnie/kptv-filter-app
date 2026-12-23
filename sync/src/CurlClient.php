@@ -48,7 +48,6 @@ class CurlClient
 
                 $body  = curl_exec($ch);
                 $errno = curl_errno($ch);
-                $error = curl_error($ch);
                 $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 curl_close($ch);
             } finally {
@@ -56,10 +55,10 @@ class CurlClient
             }
 
             if ($body !== false && $errno === 0) {
-                // Treat 4xx/5xx as fatal — no retry will help auth errors
-                if ($httpCode >= 400) {
+                // reject HTTP responses outside the successful range
+                if ($httpCode < 200 || $httpCode >= 300) {
                     throw new \RuntimeException(
-                        "HTTP {$httpCode} response — {$url}"
+                        "Unexpected HTTP status {$httpCode}"
                     );
                 }
                 return $body;
@@ -68,7 +67,7 @@ class CurlClient
             $attempt++;
             if ($attempt >= $this->maxRetries) {
                 throw new \RuntimeException(
-                    "curl failed after {$this->maxRetries} attempts [{$errno}]: {$error} — {$url}"
+                    "cURL failed after {$this->maxRetries} attempts [{$errno}]: " . curl_strerror($errno)
                 );
             }
 

@@ -23,7 +23,10 @@ class XtremeCodesProvider extends BaseProvider
     {
         parent::__construct($provider);
 
-        $api = "{$this->domain}/player_api.php?username={$this->username}&password={$this->password}&action=";
+        $domain = rtrim($this->domain, '/');
+        $username = rawurlencode($this->username ?? '');
+        $password = rawurlencode($this->password ?? '');
+        $api = "{$domain}/player_api.php?username={$username}&password={$password}&action=";
 
         $this->apiLive = "{$api}get_live_streams";
         $this->apiSeries = "{$api}get_series";
@@ -31,11 +34,11 @@ class XtremeCodesProvider extends BaseProvider
         $this->apiLiveCats = "{$api}get_live_categories";
         $this->apiSeriesCats = "{$api}get_series_categories";
         $this->apiVodCats = "{$api}get_vod_categories";
-        $this->apiSeriesInfo = "{$api}get_series_info&series_id=%s";
+        $this->apiSeriesInfo = "{$api}get_series_info&series_id={id}";
 
-        $this->streamLive = "{$this->domain}/live/{$this->username}/{$this->password}/%s.{$this->streamTypeExt}";
-        $this->streamSeries = "{$this->domain}/series/{$this->username}/{$this->password}/%s.%s";
-        $this->streamVod = "{$this->domain}/movie/{$this->username}/{$this->password}/%s.%s";
+        $this->streamLive = "{$domain}/live/{$username}/{$password}/{id}.{$this->streamTypeExt}";
+        $this->streamSeries = "{$domain}/series/{$username}/{$password}/{id}.{ext}";
+        $this->streamVod = "{$domain}/movie/{$username}/{$password}/{id}.{ext}";
     }
 
     public function fetchStreams(?int $type = null): array
@@ -58,13 +61,9 @@ class XtremeCodesProvider extends BaseProvider
         // Existing callers still get an aggregate listing
         $allStreams = [];
         foreach ($sources as $streamType => [$url, $label]) {
-            try {
-                $allStreams = [...$allStreams, ...$this->fetchListing($url, $streamType, $label)];
-                if ($streamType !== 10) {
-                    sleep(1);
-                }
-            } catch (\Exception $e) {
-                echo "⚠️  Error fetching {$label} streams: {$e->getMessage()}\n";
+            array_push($allStreams, ...$this->fetchListing($url, $streamType, $label));
+            if ($streamType !== 10) {
+                sleep(1);
             }
         }
 
@@ -82,59 +81,24 @@ class XtremeCodesProvider extends BaseProvider
 
     private function fetchApi(string $url, int $streamType): array
     {
-        //if ($streamType === 4) {
-        //    return [];
-        //}
-
-        $response = $this->makeRequest($url);
-        $data = json_decode($response, true);
-
-        if (!is_array($data)) {
-            // Surface the actual response for diagnosis
-            $preview = substr($response, 0, 300);
-            throw new \RuntimeException(
-                "Invalid API response - expected array, got: {$preview}"
-            );
-        }
-
         $streams = [];
-        $skipped = 0;
 
-        foreach ($data as $item) {
-
-            //$itemType = $item['stream_type'] ?? null;
-            //if ($itemType === 'movie' || $itemType === 4 || $itemType === '4') {
-            //    continue;
-            //}
-            //$catName = strtolower($item['category_name'] ?? '');
-            //if (str_contains($catName, 'vod') || str_contains($catName, 'movie') || str_contains($catName, 'film')) {
-            //    continue;
-            //}
-
-            $streamId = $item['stream_id'] ?? $item['series_id'] ?? null;
-
-            if ($streamId === null) {
-                $skipped++;
-                continue;
+        foreach ($this->fetchCatalog($url) as $item) {
+            $streamId = $this->readCatalogId($item, $streamType);
+            $name = $item['name'] ?? null;
+            if (!is_string($name) || trim($name) === '') {
+                throw new \RuntimeException("Missing name in catalog listing for type {$streamType}");
             }
 
             $uri = match ($streamType) {
-                0 => sprintf($this->streamLive, $streamId),
-                4 => sprintf(
-                    $this->streamVod,
-                    $streamId,
-                    (string)($item['container_extension'] ?? '') ?: $this->streamTypeExt
-                ),
-                10 => sprintf($this->apiSeriesInfo, $streamId),
-                default => ''
+                0 => strtr($this->streamLive, ['{id}' => $streamId]),
+                4 => strtr($this->streamVod, [
+                    '{id}' => $streamId,
+                    '{ext}' => rawurlencode((string)($item['container_extension'] ?? '') ?: $this->streamTypeExt),
+                ]),
+                10 => strtr($this->apiSeriesInfo, ['{id}' => $streamId]),
             };
 
-            if (empty($uri)) {
-                $skipped++;
-                continue;
-            }
-
-            $name = $item['name'] ?? '';
             $catId = (string)($item['category_id'] ?? '');
             $catName = $this->categoryMaps[$streamType][$catId] ?? ($item['category_name'] ?? null);
 
@@ -161,11 +125,37 @@ class XtremeCodesProvider extends BaseProvider
             ];
         }
 
-        if ($skipped > 0) {
-            echo sprintf("  Skipped %s items (missing stream_id)\n", number_format($skipped));
+        return $streams;
+    }
+
+    private function fetchCatalog(string $url): array
+    {
+        $data = json_decode($this->makeRequest($url));
+
+        if (!is_array($data)) {
+            throw new \RuntimeException('Invalid Xtream response: expected a JSON list');
         }
 
-        return $streams;
+        return array_map(static function ($item): array {
+            if (!is_object($item)) {
+                throw new \RuntimeException('Invalid Xtream catalog item');
+            }
+
+            return (array)$item;
+        }, $data);
+    }
+
+    private function readCatalogId(array $item, int $type): string
+    {
+        $id = $type === 10
+            ? ($item['series_id'] ?? $item['stream_id'] ?? null)
+            : ($item['stream_id'] ?? null);
+
+        if ((!is_int($id) && !is_string($id)) || !ctype_digit((string)$id) || ltrim((string)$id, '0') === '') {
+            throw new \RuntimeException("Invalid stream ID in catalog listing for type {$type}");
+        }
+
+        return (string)$id;
     }
 
     private function loadCategories(?int $type): void
@@ -184,13 +174,9 @@ class XtremeCodesProvider extends BaseProvider
             }
 
             try {
-                $data = json_decode($this->makeRequest($url), true);
+                $data = $this->fetchCatalog($url);
             } catch (\Exception $e) {
                 echo "⚠️  Error fetching categories for type {$typeId}: {$e->getMessage()}\n";
-                continue;
-            }
-
-            if (!is_array($data)) {
                 continue;
             }
 
@@ -221,22 +207,11 @@ class XtremeCodesProvider extends BaseProvider
 
     public function fetchSeriesModified(): array
     {
-        $data = json_decode($this->makeRequest($this->apiSeries), true);
-
-        if (!is_array($data)) {
-            return [];
-        }
-
         $modified = [];
 
-        foreach ($data as $item) {
-            $seriesId = $item['series_id'] ?? $item['stream_id'] ?? null;
-
-            if ($seriesId === null) {
-                continue;
-            }
-
-            $modified[(string)$seriesId] = (string)($item['last_modified'] ?? '');
+        foreach ($this->fetchCatalog($this->apiSeries) as $item) {
+            $seriesId = $this->readCatalogId($item, 10);
+            $modified[$seriesId] = (string)($item['last_modified'] ?? '');
         }
 
         return $modified;
@@ -247,7 +222,7 @@ class XtremeCodesProvider extends BaseProvider
         $urls = [];
 
         foreach ($seriesIds as $seriesId) {
-            $urls[(string)$seriesId] = sprintf($this->apiSeriesInfo, $seriesId);
+            $urls[(string)$seriesId] = strtr($this->apiSeriesInfo, ['{id}' => rawurlencode((string)$seriesId)]);
         }
 
         $out = [];
@@ -294,6 +269,9 @@ class XtremeCodesProvider extends BaseProvider
 
     public function buildEpisodeUri(string $episodeId, string $extension): string
     {
-        return sprintf($this->streamSeries, $episodeId, $extension !== '' ? $extension : 'mkv');
+        return strtr($this->streamSeries, [
+            '{id}' => rawurlencode($episodeId),
+            '{ext}' => rawurlencode($extension !== '' ? $extension : 'mkv'),
+        ]);
     }
 }

@@ -14,6 +14,11 @@ class M3UProvider extends BaseProvider
         }
 
         $content = $this->makeRequest($this->domain);
+
+        if (!preg_match('/\A(?:\xEF\xBB\xBF)?\s*#EXTM3U(?:\s|$)/', $content)) {
+            throw new \RuntimeException('Invalid M3U playlist header');
+        }
+
         $streams = $this->parseM3u($content, $type);
         return $streams;
     }
@@ -39,7 +44,7 @@ class M3UProvider extends BaseProvider
 
                     // next entry started before we got a url, so this one is invalid
                     if (str_starts_with($nextLine, '#EXTINF:')) {
-                        continue 2;
+                        throw new \RuntimeException('M3U playlist entry is missing its stream URL');
                     }
 
                     // skip blanks and other directives
@@ -55,24 +60,26 @@ class M3UProvider extends BaseProvider
                     break;
                 }
 
-                if ($url !== '' && $info['name'] !== '') {
-                    $streamType = $this->determineStreamType($url, $info);
-                    // 24/7 entries are part of the live batch
-                    $batchType = $streamType === 5 ? 0 : $streamType;
-                    if ($type !== null && $type !== $batchType) {
-                        $i++;
-                        continue;
-                    }
-                    $streams[] = [
-                        's_type_id' => $streamType,
-                        's_orig_name' => $info['name'],
-                        's_stream_uri' => $url,
-                        's_tvg_id' => $info['tvg_id'],
-                        's_tvg_group' => $info['group'],
-                        's_tvg_logo' => $info['logo'],
-                        's_extras' => null
-                    ];
+                if ($url === '' || $info['name'] === '') {
+                    throw new \RuntimeException('M3U playlist contains an incomplete stream entry');
                 }
+
+                $streamType = $this->determineStreamType($url, $info);
+                // 24/7 entries are part of the live batch
+                $batchType = $streamType === 5 ? 0 : $streamType;
+                if ($type !== null && $type !== $batchType) {
+                    $i++;
+                    continue;
+                }
+                $streams[] = [
+                    's_type_id' => $streamType,
+                    's_orig_name' => $info['name'],
+                    's_stream_uri' => $url,
+                    's_tvg_id' => $info['tvg_id'],
+                    's_tvg_group' => $info['group'],
+                    's_tvg_logo' => $info['logo'],
+                    's_extras' => null
+                ];
             }
             $i++;
         }
