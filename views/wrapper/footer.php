@@ -46,7 +46,7 @@ defined('KPTV_PATH') || die('Direct Access is not allowed!');
 <div id="vid_modal" class="uk-flex-top vid-modal" uk-modal>
     <div class="uk-modal-dialog uk-modal-body uk-margin-auto-vertical uk-width-auto">
         <button class="uk-modal-close-outside vid-closer" type="button" uk-close></button>
-        <video id="the_streamer" class="video-js vjs-default-skin uk-border-rounded" controls preload="auto" width="800" height="450" data-setup="{}">
+        <video id="the_streamer" class="video-js vjs-default-skin uk-border-rounded" controls preload="auto" width="800" height="450">
             <p class="vjs-no-js">
                 To view this video please enable JavaScript, and consider upgrading to a web browser that
                 <a href="https://videojs.com/html5-video-support/" target="_blank">supports HTML5 video</a>.

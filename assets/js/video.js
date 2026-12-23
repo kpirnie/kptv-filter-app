@@ -7,101 +7,56 @@ class MultiFormatPlayer {
     constructor(videoElementId = 'the_streamer', modalId = 'vid_modal') {
         this.videoElement = document.getElementById(videoElementId);
         this.modal = UIkit.modal(`#${modalId}`);
-        this.currentPlayer = null;
-        this.playerType = null;
         this.proxyUrl = '/proxy/stream';
-        this.originalUrl = null;
-        this.loadingModal = null; // Track loading modal
-
-        this.videoJsPlayer = null;
-
-        // Player states
-        this.players = {
-            hls: null,
-            mpegts: null,
-            videojs: null,
-            native: null
-        };
+        this.loadingModal = null;
+        this.playback = null;
+        this.modalPlayback = null;
+        this.disposeActivePlayer = null;
     }
 
     /**
-     * Main entry point to play a stream
+     * Try the supported players in order and cancel earlier playback.
      */
     async play(url, options = {}) {
-
-        this.originalUrl = url;
-        const useProxy = options.useProxy !== false;
-        const streamUrl = useProxy ? this.getProxiedUrl(url) : url;
-
-        // Show loading modal
+        this.cleanup();
+        const playback = new AbortController();
+        this.playback = playback;
         this.showLoadingModal();
 
-        this.cleanup();
-
+        const useProxy = options.useProxy !== false;
+        const streamUrl = useProxy ? this.getProxiedUrl(url) : url;
         const streamType = this.detectStreamType(url);
-        console.log(`Detected type: ${streamType}`);
+        const signal = playback.signal;
+        const hls = () => this.tryHLS(streamUrl, signal);
+        const mpegts = () => this.tryMpegTS(streamUrl, signal);
+        const videojs = () => this.tryVideoJS(streamUrl, signal);
+        const native = () => this.tryNative(streamUrl, signal);
 
-        let success = false;
+        const attempts = {
+            hls: [hls, videojs, native],
+            mpegts: [mpegts, () => this.tryTsToM3u8Fallback(url, useProxy, signal), videojs],
+            video: [native, videojs],
+            unknown: [hls, mpegts, videojs, native],
+        }[streamType];
 
-        switch (streamType) {
-            case 'hls':
-                success = await this.tryHLS(streamUrl) ||
-                    await this.tryVideoJS(streamUrl) ||
-                    await this.tryNative(streamUrl);
-                break;
+        for (const [index, attempt] of attempts.entries()) {
+            if (index > 0 && (streamType === 'mpegts' || streamType === 'unknown')) {
+                await this.delay(300);
+            }
+            if (signal.aborted) return;
 
-            case 'mpegts':
-                // For MPEG-TS, try mpegts.js first, then try .m3u8 equivalent, then other players
-                // Sequential with delays to reduce server load
-                success = await this.tryMpegTS(streamUrl);
-                if (!success) {
-                    await this.delay(300);
-                    console.log('mpegts.js failed, trying .m3u8 fallback...');
-                    success = await this.tryTsToM3u8Fallback(url, useProxy);
-                }
-                if (!success) {
-                    await this.delay(300);
-                    console.log('.m3u8 fallback failed, trying remaining players...');
-                    success = await this.tryVideoJS(streamUrl);
-                }
-                break;
-
-            case 'video':
-                success = await this.tryNative(streamUrl) ||
-                    await this.tryVideoJS(streamUrl);
-                break;
-
-            default:
-                // Try players sequentially with delays to reduce server load
-                success = await this.tryHLS(streamUrl);
-                if (!success) {
-                    await this.delay(300);
-                    success = await this.tryMpegTS(streamUrl);
-                }
-                if (!success && this.mediaUrl(url)?.pathname.toLowerCase().endsWith('.ts')) {
-                    await this.delay(300);
-                    console.log('Trying .ts to .m3u8 fallback for unknown type...');
-                    success = await this.tryTsToM3u8Fallback(url, useProxy);
-                }
-                if (!success) {
-                    await this.delay(300);
-                    success = await this.tryVideoJS(streamUrl);
-                }
-                if (!success) {
-                    await this.delay(300);
-                    success = await this.tryNative(streamUrl);
-                }
-                break;
+            if (await attempt()) {
+                if (signal.aborted) return;
+                this.hideLoadingModal();
+                this.modalPlayback = playback;
+                this.modal.show();
+                return;
+            }
         }
 
-        if (!success) {
-            // Hide loading modal on failure
+        if (!signal.aborted) {
             this.hideLoadingModal();
-            this.showFallbackModal();
-        } else {
-            // Hide loading modal and show video modal
-            this.hideLoadingModal();
-            this.modal.show();
+            this.showFallbackModal(url, streamType);
         }
     }
 
@@ -187,7 +142,7 @@ class MultiFormatPlayer {
     /**
      * Try .ts to .m3u8 fallback for streams that might have HLS equivalents
      */
-    async tryTsToM3u8Fallback(originalUrl, useProxy) {
+    async tryTsToM3u8Fallback(originalUrl, useProxy, signal) {
         const hlsUrl = this.mediaUrl(originalUrl);
         if (!hlsUrl || !/\.ts$/i.test(hlsUrl.pathname)) {
             return false;
@@ -197,286 +152,196 @@ class MultiFormatPlayer {
         const streamUrl = useProxy ? this.getProxiedUrl(hlsUrl.href) : hlsUrl.href;
 
         // Try HLS.js with the .m3u8 equivalent
-        return await this.tryHLS(streamUrl);
+        return this.tryHLS(streamUrl, signal);
     }
 
     /**
-     * Try HLS.js player
+     * Give a single player ownership of its timer, events, and cleanup.
      */
-    async tryHLS(url) {
-        if (!window.Hls || !Hls.isSupported()) {
-            console.log('HLS.js not supported');
-            return false;
-        }
+    runAttempt(signal, setup) {
+        if (signal.aborted) return Promise.resolve(false);
 
         return new Promise((resolve) => {
-            console.log('Trying HLS.js...');
+            let settled = false;
+            let dispose = () => {};
+            const active = () => !settled && !signal.aborted;
 
+            const finish = (success) => {
+                if (settled) return;
+
+                settled = true;
+                clearTimeout(timer);
+                signal.removeEventListener('abort', fail);
+
+                if (success && !signal.aborted) {
+                    this.disposeActivePlayer = dispose;
+                    resolve(true);
+                    return;
+                }
+
+                this.disposePlayer(dispose);
+                resolve(false);
+            };
+
+            const fail = () => {
+                if (!settled) {
+                    finish(false);
+                } else if (this.disposeActivePlayer === dispose) {
+                    this.disposeActivePlayer = null;
+                    this.disposePlayer(dispose);
+                }
+            };
+            const timer = setTimeout(fail, 8000);
+            const play = async (player) => {
+                if (!active()) return;
+
+                try {
+                    await player.play();
+                    finish(true);
+                } catch (error) {
+                    // Show the player's controls when the browser requires a click.
+                    finish(error?.name === 'NotAllowedError');
+                }
+            };
+
+            signal.addEventListener('abort', fail, { once: true });
+            try {
+                setup({
+                    active,
+                    fail,
+                    play,
+                    onDispose: (callback) => { dispose = callback; },
+                });
+            } catch {
+                fail();
+            }
+        });
+    }
+
+    tryHLS(url, signal) {
+        if (!window.Hls || !Hls.isSupported()) return Promise.resolve(false);
+
+        return this.runAttempt(signal, ({ fail, play, onDispose }) => {
+            const video = this.videoElement;
             const hls = new Hls({
                 debug: false,
                 enableWorker: true,
                 lowLatencyMode: true,
-                backBufferLength: 90
+                backBufferLength: 90,
             });
-
-            this.players.hls = hls;
-
-            hls.on(Hls.Events.MANIFEST_PARSED, () => {
-                console.log('HLS.js: Manifest parsed successfully');
-                this.videoElement.play().then(() => {
-                    this.currentPlayer = 'hls';
-                    this.hideLoadingModal(); // Hide loading when video actually starts
-                    resolve(true);
-                }).catch(e => {
-                    console.error('HLS.js: Play failed', e);
-                    this.safeDestroyHLS();
-                    resolve(false);
-                });
-            });
-
-            hls.on(Hls.Events.ERROR, (event, data) => {
-                console.error('HLS.js error:', data);
-                if (data.fatal) {
-                    this.safeDestroyHLS();
-                    resolve(false);
+            onDispose(() => {
+                try {
+                    hls.destroy();
+                } finally {
+                    this.resetVideo(video);
                 }
             });
 
+            hls.on(Hls.Events.MANIFEST_PARSED, () => play(video));
+            hls.on(Hls.Events.ERROR, (_event, data) => {
+                if (data.fatal) fail();
+            });
             hls.loadSource(url);
-            hls.attachMedia(this.videoElement);
-
-            setTimeout(() => {
-                if (!this.currentPlayer) {
-                    this.safeDestroyHLS();
-                    resolve(false);
-                }
-            }, 5000);
+            hls.attachMedia(video);
         });
     }
 
-    /**
-     * Try mpegts.js player - FIXED VERSION
-     */
-    async tryMpegTS(url) {
-        if (!window.mpegts || !mpegts.isSupported()) {
-            console.log('mpegts.js not supported');
-            return false;
-        }
+    tryMpegTS(url, signal) {
+        if (!window.mpegts || !mpegts.isSupported()) return Promise.resolve(false);
 
-        return new Promise((resolve) => {
-            console.log('Trying mpegts.js...');
+        return this.runAttempt(signal, ({ fail, play, onDispose }) => {
+            const video = this.videoElement;
+            const player = mpegts.createPlayer({
+                type: 'mse',
+                isLive: true,
+                url,
+                hasAudio: true,
+                hasVideo: true,
+            }, {
+                enableStashBuffer: false,
+                stashInitialSize: 128,
+                enableWorker: true,
+                lazyLoadMaxDuration: 3 * 60,
+                seekType: 'range',
+            });
+            const canPlay = () => play(player);
+            onDispose(() => {
+                video.removeEventListener('canplay', canPlay);
+                try {
+                    player.destroy();
+                } finally {
+                    this.resetVideo(video);
+                }
+            });
 
-            try {
-                const player = mpegts.createPlayer({
-                    type: 'mse',
-                    isLive: true,
-                    url: url,
-                    hasAudio: true,
-                    hasVideo: true,
-                }, {
-                    enableStashBuffer: false,
-                    stashInitialSize: 128,
-                    enableWorker: true,
-                    lazyLoadMaxDuration: 3 * 60,
-                    seekType: 'range'
-                });
-
-                this.players.mpegts = player;
-
-                player.on(mpegts.Events.ERROR, (e) => {
-                    console.error('mpegts.js error:', e);
-                    this.safePauseMpegTS(); // Use safe cleanup
-                    this.players.mpegts = null; // Clear reference
-                    resolve(false);
-                });
-
-                player.on(mpegts.Events.MEDIA_INFO, (mediaInfo) => {
-                    console.log('mpegts.js: Media info received', mediaInfo);
-                });
-
-                player.on(mpegts.Events.LOADSTART, () => {
-                    console.log('mpegts.js: Load started');
-                    this.videoElement.play().then(() => {
-                        this.currentPlayer = 'mpegts';
-                        this.hideLoadingModal(); // Hide loading when video actually starts
-                        resolve(true);
-                    }).catch(e => {
-                        console.error('mpegts.js: Play failed', e);
-                        this.safePauseMpegTS();
-                        this.players.mpegts = null;
-                        resolve(false);
-                    });
-                });
-
-                player.attachMediaElement(this.videoElement);
-                player.load();
-                player.play();
-
-                setTimeout(() => {
-                    if (!this.currentPlayer) {
-                        this.safePauseMpegTS();
-                        this.players.mpegts = null;
-                        resolve(false);
-                    }
-                }, 5000);
-
-            } catch (error) {
-                console.error('mpegts.js initialization failed:', error);
-                this.players.mpegts = null;
-                resolve(false);
-            }
+            player.on(mpegts.Events.ERROR, fail);
+            video.addEventListener('canplay', canPlay, { once: true });
+            player.attachMediaElement(video);
+            player.load();
         });
     }
 
-    /**
-     * Try Video.js player
-     */
-    async tryVideoJS(url) {
-        if (!window.videojs) {
-            console.log('Video.js not available');
-            return false;
-        }
+    tryVideoJS(url, signal) {
+        if (!window.videojs) return Promise.resolve(false);
 
-        return new Promise((resolve) => {
-            console.log('Trying Video.js...');
+        return this.runAttempt(signal, ({ active, fail, play, onDispose }) => {
+            const video = this.videoElement;
+            const replacement = video.cloneNode(false);
+            const placeholder = document.createComment('video player');
+            video.before(placeholder);
 
-            try {
-                if (!this.videoJsPlayer) {
-                    this.videoJsPlayer = videojs(this.videoElement.id, {
-                        controls: true,
-                        autoplay: false,
-                        preload: 'auto',
-                        fluid: true,
-                        liveui: true,
-                        html5: {
-                            vhs: {
-                                overrideNative: true,
-                                smoothQualityChange: true,
-                                fastQualityChange: true
-                            }
-                        }
-                    });
+            let player;
+            onDispose(() => {
+                try {
+                    player?.dispose();
+                } finally {
+                    video.remove();
+                    placeholder.replaceWith(replacement);
+                    this.videoElement = replacement;
                 }
+            });
 
-                this.players.videojs = this.videoJsPlayer;
+            player = videojs(video, {
+                controls: true,
+                autoplay: false,
+                preload: 'auto',
+                fluid: true,
+                liveui: true,
+                html5: {
+                    vhs: {
+                        overrideNative: true,
+                        smoothQualityChange: true,
+                        fastQualityChange: true,
+                    },
+                },
+            });
 
-                this.videoJsPlayer.ready(() => {
-                    this.videoJsPlayer.src({
-                        src: url,
-                        type: this.getVideoJsType(url)
-                    });
+            player.ready(() => {
+                if (!active()) return;
 
-                    this.videoJsPlayer.one('loadedmetadata', () => {
-                        console.log('Video.js: Metadata loaded');
-                        this.videoJsPlayer.play().then(() => {
-                            this.currentPlayer = 'videojs';
-                            this.hideLoadingModal(); // Hide loading when video actually starts
-                            resolve(true);
-                        }).catch(e => {
-                            console.error('Video.js: Play failed', e);
-                            resolve(false);
-                        });
-                    });
-
-                    this.videoJsPlayer.one('error', () => {
-                        console.error('Video.js: Error loading');
-                        resolve(false);
-                    });
-
-                    setTimeout(() => {
-                        if (!this.currentPlayer) {
-                            resolve(false);
-                        }
-                    }, 5000);
-                });
-
-            } catch (error) {
-                console.error('Video.js initialization failed:', error);
-                resolve(false);
-            }
+                player.one('loadedmetadata', () => play(player));
+                player.one('error', fail);
+                player.src({ src: url, type: this.getVideoJsType(url) });
+            });
         });
     }
 
-    /**
-     * Try native HTML5 video
-     */
-    async tryNative(url) {
-        return new Promise((resolve) => {
-            console.log('Trying native HTML5 video...');
+    tryNative(url, signal) {
+        if (this.detectStreamType(url) === 'mpegts') return Promise.resolve(false);
 
-            // Don't try native for MPEG-TS files
-            if (this.detectStreamType(url) === 'mpegts') {
-                console.log('Skipping native player for MPEG-TS format');
-                resolve(false);
-                return;
-            }
+        return this.runAttempt(signal, ({ fail, play, onDispose }) => {
+            const video = this.videoElement;
+            const canPlay = () => play(video);
+            onDispose(() => {
+                video.removeEventListener('canplay', canPlay);
+                video.removeEventListener('error', fail);
+                this.resetVideo(video);
+            });
 
-            try {
-                if (this.videoJsPlayer) {
-                    this.videoJsPlayer.dispose();
-                    this.videoJsPlayer = null;
-
-                    // Check if video element still has a parent
-                    const parent = this.videoElement.parentNode;
-                    if (parent) {
-                        const newVideo = document.createElement('video');
-                        newVideo.id = this.videoElement.id;
-                        newVideo.className = this.videoElement.className;
-                        newVideo.controls = true;
-                        newVideo.width = 800;
-                        newVideo.height = 450;
-                        parent.replaceChild(newVideo, this.videoElement);
-                        this.videoElement = newVideo;
-                    } else {
-                        // Video element was removed, try to find it again or recreate
-                        const originalId = this.videoElement.id;
-                        this.videoElement = document.getElementById(originalId);
-
-                        if (!this.videoElement) {
-                            console.error('Native player: Video element not found');
-                            resolve(false);
-                            return;
-                        }
-                    }
-                }
-
-                this.videoElement.src = url;
-
-                const playHandler = () => {
-                    console.log('Native player: Playing');
-                    this.currentPlayer = 'native';
-                    this.hideLoadingModal(); // Hide loading when video actually starts
-                    cleanup();
-                    resolve(true);
-                };
-
-                const errorHandler = () => {
-                    console.error('Native player: Error');
-                    cleanup();
-                    resolve(false);
-                };
-
-                const cleanup = () => {
-                    this.videoElement.removeEventListener('canplay', playHandler);
-                    this.videoElement.removeEventListener('error', errorHandler);
-                };
-
-                this.videoElement.addEventListener('canplay', playHandler, { once: true });
-                this.videoElement.addEventListener('error', errorHandler, { once: true });
-
-                this.videoElement.load();
-
-                setTimeout(() => {
-                    if (!this.currentPlayer) {
-                        cleanup();
-                        resolve(false);
-                    }
-                }, 5000);
-
-            } catch (error) {
-                console.error('Native player initialization failed:', error);
-                resolve(false);
-            }
+            video.addEventListener('canplay', canPlay, { once: true });
+            video.addEventListener('error', fail, { once: true });
+            video.src = url;
+            video.load();
         });
     }
 
@@ -496,52 +361,24 @@ class MultiFormatPlayer {
         return Object.hasOwn(types, extension) ? types[extension] : 'application/x-mpegURL';
     }
 
-    /**
-     * Safe cleanup for HLS.js
-     */
-    safeDestroyHLS() {
-        if (this.players.hls) {
-            try {
-                this.players.hls.destroy();
-            } catch (e) {
-                console.error('Error destroying HLS player:', e);
-            }
-            this.players.hls = null;
-        }
+    resetVideo(video) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
     }
 
-    /**
-     * Safe cleanup for mpegts.js - FIXED VERSION
-     */
-    safePauseMpegTS() {
-        if (this.players.mpegts) {
-            try {
-                // Check if player has the methods before calling them
-                if (typeof this.players.mpegts.pause === 'function') {
-                    this.players.mpegts.pause();
-                }
-                if (typeof this.players.mpegts.unload === 'function') {
-                    this.players.mpegts.unload();
-                }
-                if (typeof this.players.mpegts.detachMediaElement === 'function') {
-                    this.players.mpegts.detachMediaElement();
-                }
-                if (typeof this.players.mpegts.destroy === 'function') {
-                    this.players.mpegts.destroy();
-                }
-            } catch (e) {
-                console.error('Error cleaning up mpegts player:', e);
-            }
+    disposePlayer(dispose) {
+        try {
+            dispose?.();
+        } catch {
+            console.error('Could not dispose the video player.');
         }
     }
 
     /**
      * Show fallback modal with VLC option
      */
-    showFallbackModal() {
-        console.error('All players failed');
-
-        const streamType = this.detectStreamType(this.originalUrl);
+    showFallbackModal(url, streamType) {
         let additionalInfo = '';
 
         if (streamType === 'mpegts') {
@@ -552,7 +389,7 @@ class MultiFormatPlayer {
         input.type = 'text';
         input.className = 'uk-input';
         input.readOnly = true;
-        input.setAttribute('value', this.originalUrl);
+        input.setAttribute('value', url);
 
         UIkit.modal.alert(`
             <div class="uk-text-center">
@@ -569,52 +406,21 @@ class MultiFormatPlayer {
         `);
     }
 
-    /**
-     * Clean up all players - FIXED VERSION
-     */
     cleanup() {
-        console.log('Cleaning up players...');
-
-        // DON'T hide loading modal here - let it stay until success/failure
-
-        // Clean HLS.js
-        this.safeDestroyHLS();
-
-        // Clean mpegts.js with safe cleanup
-        this.safePauseMpegTS();
-        this.players.mpegts = null;
-
-        // Clean Video.js
-        if (this.videoJsPlayer) {
-            try {
-                this.videoJsPlayer.pause();
-                this.videoJsPlayer.reset();
-            } catch (e) {
-                console.error('Error cleaning up Video.js:', e);
-            }
-        }
-
-        // Reset native video
-        try {
-            if (this.videoElement && typeof this.videoElement.load === 'function') {
-                this.videoElement.src = '';
-                this.videoElement.load();
-            }
-        } catch (e) {
-            console.error('Error resetting native video:', e);
-        }
-
-        this.currentPlayer = null;
+        this.modalPlayback = null;
+        this.playback?.abort();
+        this.playback = null;
+        const dispose = this.disposeActivePlayer;
+        this.disposeActivePlayer = null;
+        this.disposePlayer(dispose);
     }
 
-    /**
-     * Stop playback and close modal
-     */
     stop() {
         this.cleanup();
         this.hideLoadingModal();
         this.modal.hide();
     }
+
 }
 
 // Initialize the player when DOM is ready
@@ -623,8 +429,8 @@ let multiPlayer;
 document.addEventListener('DOMContentLoaded', function () {
     multiPlayer = new MultiFormatPlayer('the_streamer', 'vid_modal');
 
-    UIkit.util.on('#vid_modal', 'hidden', function () {
-        if (multiPlayer) {
+    UIkit.util.on('#vid_modal', 'hide', function (event) {
+        if (event.target.id === 'vid_modal' && multiPlayer?.modalPlayback) {
             multiPlayer.cleanup();
         }
     });
