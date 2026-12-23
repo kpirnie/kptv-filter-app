@@ -7,6 +7,7 @@ namespace Kptv\IptvSync;
 use Kptv\IptvSync\KpDb;
 use Kptv\IptvSync\Database\WhereClause;
 use Kptv\IptvSync\Database\ComparisonOperator;
+use Kptv\IptvSync\Database\OrderByClause;
 use Kptv\IptvSync\Parsers\ProviderFactory;
 
 class MissingChecker
@@ -18,8 +19,8 @@ class MissingChecker
 
     public function checkProvider(array $provider): array
     {
-        $providerId = $provider['id'];
-        $userId = $provider['u_id'];
+        $providerId = (int)$provider['id'];
+        $userId = (int)$provider['u_id'];
 
         // Get streams from provider
         $parser = ProviderFactory::create($provider);
@@ -35,80 +36,96 @@ class MissingChecker
             }
         }
 
-        // Build where clauses
-        $where = [
+        $scope = [
             new WhereClause('u_id', $userId, ComparisonOperator::EQ),
-            new WhereClause('p_id', $providerId, ComparisonOperator::EQ)
+            new WhereClause('p_id', $providerId, ComparisonOperator::EQ),
         ];
-
-        // Only filter by active if not checking all
+        $streamScope = $scope;
         if (!$this->checkAll) {
-            $where[] = new WhereClause('s_active', 1, ComparisonOperator::EQ);
+            $streamScope[] = new WhereClause('s_active', 1, ComparisonOperator::EQ);
         }
 
-        // Scan streams in chunks to reduce peak memory
+        $missingScope = [...$scope, new WhereClause('other_id', 0, ComparisonOperator::EQ)];
         $missing = [];
-        $offset = 0;
-        $chunkSize = 2000;
+        $lastId = 0;
 
-        while (true) {
-            $dbStreams = $this->db->get_all(
-                table: 'streams',
-                columns: ['id', 's_stream_uri', 's_orig_name'],
-                where: $where,
-                limit: $chunkSize,
-                offset: $offset
-            );
+        $this->db->transaction();
+        try {
+            $this->db->lockSyncProvider($userId, $providerId);
 
-            if (empty($dbStreams)) {
-                break;
-            }
+            while (true) {
+                $streams = $this->db->get_all(
+                    table: 'streams',
+                    columns: ['id', 's_stream_uri', 's_orig_name'],
+                    where: [...$streamScope, new WhereClause('id', $lastId, ComparisonOperator::GT)],
+                    order_by: [new OrderByClause('id')],
+                    limit: 2000
+                );
 
-            foreach ($dbStreams as $stream) {
-                $uri = (string)($stream['s_stream_uri'] ?? '');
-                $name = (string)($stream['s_orig_name'] ?? '');
+                if (!$streams) {
+                    break;
+                }
 
-                if (!isset($providerPairs[$name][$uri])) {
+                $existing = [];
+                $dropIds = [];
+                $rows = $this->db->get_all(
+                    table: 'stream_missing',
+                    columns: ['id', 'stream_id'],
+                    where: [...$missingScope, new WhereClause('stream_id', array_column($streams, 'id'), ComparisonOperator::IN)],
+                    order_by: [new OrderByClause('id')]
+                );
+
+                foreach ($rows ?? [] as $row) {
+                    if (isset($existing[$row['stream_id']])) {
+                        $dropIds[] = $row['id'];
+                    } else {
+                        $existing[$row['stream_id']] = $row['id'];
+                    }
+                }
+
+                $records = [];
+                foreach ($streams as $stream) {
+                    $lastId = $stream['id'];
+                    $uri = (string)($stream['s_stream_uri'] ?? '');
+                    $name = (string)($stream['s_orig_name'] ?? '');
+
+                    if (isset($providerPairs[$name][$uri])) {
+                        if (isset($existing[$lastId])) {
+                            $dropIds[] = $existing[$lastId];
+                        }
+                        continue;
+                    }
+
                     $missing[] = $stream;
+                    if (!isset($existing[$lastId])) {
+                        $records[] = [
+                            'u_id' => $userId,
+                            'p_id' => $providerId,
+                            'stream_id' => $lastId,
+                            'other_id' => 0,
+                            'created_at' => date('Y-m-d H:i:s'),
+                        ];
+                    }
+                }
+
+                if ($records) {
+                    $this->db->insert_many(table: 'stream_missing', data: $records, ignore_duplicates: false);
+                }
+
+                if ($dropIds) {
+                    $this->db->delete('stream_missing', [
+                        ...$missingScope,
+                        new WhereClause('id', $dropIds, ComparisonOperator::IN),
+                    ]);
                 }
             }
 
-            if (count($dbStreams) < $chunkSize) {
-                break;
-            }
-
-            $offset += $chunkSize;
-            unset($dbStreams);
-        }
-
-        // Record missing streams
-        if (!empty($missing)) {
-            $this->recordMissing($userId, $providerId, $missing);
+            $this->db->commit();
+        } catch (\Throwable $error) {
+            $this->db->rollback();
+            throw $error;
         }
 
         return $missing;
-    }
-
-    private function recordMissing(int $userId, int $providerId, array $missing): void
-    {
-        $records = [];
-
-        foreach ($missing as $stream) {
-            $records[] = [
-                'u_id' => $userId,
-                'p_id' => $providerId,
-                'stream_id' => $stream['id'],
-                'other_id' => 0,
-                'created_at' => date('Y-m-d H:i:s')
-            ];
-        }
-
-        if (!empty($records)) {
-            $this->db->insert_many(
-                table: 'stream_missing',
-                data: $records,
-                ignore_duplicates: true
-            );
-        }
     }
 }
