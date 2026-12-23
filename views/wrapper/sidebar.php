@@ -121,7 +121,7 @@ if ($currentUser->role == 99) {
         if (KPTV_User::is_user_logged_in()) {
         ?>
             <li><a href="/users/changepass">Change Your Password</a></li>
-            <li><a href="/users/logout">Logout of Your Account</a></li>
+            <li><button type="submit" form="kptv-logout" class="uk-button uk-button-text">Logout of Your Account</button></li>
         <?php
             // there isn't so replace this with the login stuff
         } else {

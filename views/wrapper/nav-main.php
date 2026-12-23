@@ -112,7 +112,12 @@ $user_for_export = $currentUser ? KPTV::getExportToken($currentUser->id) : '';
                                 ?>
                                     <li><a href="/users/changepass">Change Your Password</a></li>
                                     <li class="uk-nav-divider"></li>
-                                    <li><a href="/users/logout">Logout of Your Account</a></li>
+                                    <li>
+                                        <form id="kptv-logout" method="post" action="/users/logout">
+                                            <?php echo \KPT\Token::field('logout_csrf'); ?>
+                                            <button type="submit" class="uk-button uk-button-text">Logout of Your Account</button>
+                                        </form>
+                                    </li>
                                 <?php
                                     // there isn't so replace this with the login stuff
                                 } else {

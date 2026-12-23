@@ -64,10 +64,11 @@ $middlewareDefinitions = [
         }
 
         // check POST field or AJAX header
-        $token = $_POST['csrf'] ?? \KPT\Sanitize::string($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+        $tokenName = $uri === '/users/logout' ? 'logout_csrf' : 'csrf';
+        $token = $_POST[$tokenName] ?? \KPT\Sanitize::string($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
         $isAjax = \KPT\Http::isAjax() || !empty($_SERVER['HTTP_X_CSRF_TOKEN']);
 
-        if (!\KPT\Token::verify($token, 'csrf', false)) {
+        if (!is_string($token) || !\KPT\Token::verify($token, $tokenName, false)) {
             if ($isAjax) {
                 header('Content-Type: application/json');
                 http_response_code(403);
@@ -181,14 +182,6 @@ $get_user_routes = [
         'path' => '/users/login',
         'middleware' => ['guest_only'],
         'handler' => 'view:pages/users/login.php'
-    ],
-
-    // Logout action (using controller)
-    [
-        'method' => 'GET',
-        'path' => '/users/logout',
-        'middleware' => ['auth_required'],
-        'handler' => 'KPTV_User@logout' // Class@Method
     ],
 
     // Registration page
@@ -380,6 +373,14 @@ $get_admin_routes = [
 
 // User-related POST routes
 $post_user_routes = [
+
+    // Logout form submission
+    [
+        'method' => 'POST',
+        'path' => '/users/logout',
+        'middleware' => ['auth_required', 'csrf_protection'],
+        'handler' => 'KPTV_User@logout'
+    ],
 
     // Login form submission (using controller)
     [
