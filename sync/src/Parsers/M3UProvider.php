@@ -154,23 +154,21 @@ REGEX;
     private function determineStreamType(string $url, array $info): int
     {
         $groupLower = strtolower($info['group'] ?? '');
-        $urlLower = strtolower($url);
 
-        // Check URL patterns for VOD/movie
-        if (str_contains($urlLower, '/movie/') || str_contains($urlLower, '/vod/')) {
-            return 4; // Will be skipped
-        }
-
-        if (str_contains($groupLower, 'vod') || str_contains($groupLower, 'movie')) {
-            return 4; // Will be skipped
-        }
-
+        // Direct-play series belong with 24/7 streams, even if their URL looks like VOD.
         if (
             str_contains($groupLower, 'series')
             || str_contains($groupLower, '24/7')
             || str_contains($info['name'], '24/7')
         ) {
             return 5;
+        }
+
+        $path = strtolower((string)parse_url($url, PHP_URL_PATH));
+        if (str_contains($path, '/movie/') || str_contains($path, '/vod/')
+            || preg_match('/(?<![a-z0-9])(?:vod|movies?)(?![a-z0-9])/', $groupLower)
+        ) {
+            return 4;
         }
 
         return 0; // Live
