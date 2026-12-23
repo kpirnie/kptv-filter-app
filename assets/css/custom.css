@@ -1,3 +1,21 @@
+/* Match the account dropdown links while submitting logout as a form. */
+.uk-navbar-dropdown-nav .kptv-logout {
+    display: block;
+    width: 100%;
+    padding: 8px 20px;
+    border: 0;
+    background: transparent;
+    color: var(--kptv-orange);
+    font: inherit;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+}
+
+.uk-navbar-dropdown-nav .kptv-logout:hover {
+    background: rgba(255, 107, 53, 0.1);
+}
+
 .uk-margin-tiny-full {
     margin: 3px !important;
 }
