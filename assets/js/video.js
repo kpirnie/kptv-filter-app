@@ -78,7 +78,7 @@ class MultiFormatPlayer {
                     await this.delay(300);
                     success = await this.tryMpegTS(streamUrl);
                 }
-                if (!success && url.toLowerCase().includes('.ts')) {
+                if (!success && this.mediaUrl(url)?.pathname.toLowerCase().endsWith('.ts')) {
                     await this.delay(300);
                     console.log('Trying .ts to .m3u8 fallback for unknown type...');
                     success = await this.tryTsToM3u8Fallback(url, useProxy);
@@ -109,17 +109,30 @@ class MultiFormatPlayer {
      * Detect stream type from URL
      */
     detectStreamType(url) {
-        const lower = url.toLowerCase();
+        const path = this.mediaUrl(url)?.pathname.toLowerCase() ?? '';
 
-        if (lower.includes('.m3u8') || lower.includes('/hls/')) {
+        if (path.endsWith('.m3u8') || path.includes('/hls/')) {
             return 'hls';
-        } else if (lower.includes('.ts') && !lower.includes('.m3u8')) {
+        }
+        if (path.endsWith('.ts')) {
             return 'mpegts';
-        } else if (lower.match(/\.(mp4|webm|ogg|mov)$/)) {
+        }
+        if (/\.(mp4|webm|ogg|mov)$/.test(path)) {
             return 'video';
         }
-
         return 'unknown';
+    }
+
+    mediaUrl(url) {
+        try {
+            const parsed = new URL(url, window.location.origin);
+            if (parsed.origin === window.location.origin && parsed.pathname === this.proxyUrl) {
+                return new URL(parsed.searchParams.get('url'));
+            }
+            return parsed;
+        } catch {
+            return null;
+        }
     }
 
     /**
@@ -175,25 +188,13 @@ class MultiFormatPlayer {
      * Try .ts to .m3u8 fallback for streams that might have HLS equivalents
      */
     async tryTsToM3u8Fallback(originalUrl, useProxy) {
-        // Only try this for .ts URLs
-        if (!originalUrl.toLowerCase().includes('.ts')) {
+        const hlsUrl = this.mediaUrl(originalUrl);
+        if (!hlsUrl || !/\.ts$/i.test(hlsUrl.pathname)) {
             return false;
         }
 
-        console.log('Trying .ts to .m3u8 fallback...');
-
-        // Replace .ts with .m3u8
-        let m3u8Url = originalUrl.replace(/\.ts$/i, '.m3u8');
-
-        if (m3u8Url === originalUrl) {
-            // URL didn't end with .ts, try replacing .ts anywhere in the URL
-            m3u8Url = originalUrl.replace(/\.ts/gi, '.m3u8');
-            if (m3u8Url === originalUrl) {
-                return false; // No .ts found to replace
-            }
-        }
-
-        const streamUrl = useProxy ? this.getProxiedUrl(m3u8Url) : m3u8Url;
+        hlsUrl.pathname = hlsUrl.pathname.replace(/\.ts$/i, '.m3u8');
+        const streamUrl = useProxy ? this.getProxiedUrl(hlsUrl.href) : hlsUrl.href;
 
         // Try HLS.js with the .m3u8 equivalent
         return await this.tryHLS(streamUrl);
@@ -483,17 +484,16 @@ class MultiFormatPlayer {
      * Get Video.js type from URL - IMPROVED VERSION
      */
     getVideoJsType(url) {
-        const lower = url.toLowerCase();
-
-        if (lower.includes('.m3u8')) return 'application/x-mpegURL';
-        if (lower.includes('.mp4')) return 'video/mp4';
-        if (lower.includes('.webm')) return 'video/webm';
-        if (lower.includes('.ogg')) return 'video/ogg';
-
-        // For .ts files, try HLS type first - Video.js can sometimes handle them
-        if (lower.includes('.ts')) return 'application/x-mpegURL';
-
-        return 'application/x-mpegURL'; // Default to HLS
+        const path = this.mediaUrl(url)?.pathname.toLowerCase() ?? '';
+        const extension = path.split('.').pop();
+        const types = {
+            mp4: 'video/mp4',
+            webm: 'video/webm',
+            ogg: 'video/ogg',
+            mov: 'video/quicktime',
+            ts: 'video/mp2t',
+        };
+        return Object.hasOwn(types, extension) ? types[extension] : 'application/x-mpegURL';
     }
 
     /**
@@ -548,6 +548,12 @@ class MultiFormatPlayer {
             additionalInfo = '<p><strong>Note:</strong> This appears to be an MPEG-TS stream, which requires special player support.</p>';
         }
 
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'uk-input';
+        input.readOnly = true;
+        input.setAttribute('value', this.originalUrl);
+
         UIkit.modal.alert(`
             <div class="uk-text-center">
                 <h3 class="uk-text-center">Unable to Play Stream</h3>
@@ -555,7 +561,7 @@ class MultiFormatPlayer {
                 ${additionalInfo}
                 <p>You can try playing it in VLC Media Player:</p>
                 <div class="uk-margin">
-                    <input type="text" class="uk-input" value="${this.originalUrl}" readonly>
+                    ${input.outerHTML}
                 </div>
                 <p class="uk-text-center">Copy the URL above and paste it into VLC:<br>
                 Media → Open Network Stream</p>
