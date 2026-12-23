@@ -185,13 +185,20 @@ class KPTV_Proxy
         $body = '';
         $started = false;
         $tooLarge = false;
+        $startedAt = hrtime(true);
         $ch = curl_init($url);
         $options = [
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_PROXY => '',
             CURLOPT_PROTOCOLS_STR => 'http,https',
             CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => 12,
+            CURLOPT_TIMEOUT => $playlist ? 12 : 0,
+            CURLOPT_LOW_SPEED_LIMIT => 1,
+            CURLOPT_LOW_SPEED_TIME => 15,
+            CURLOPT_NOPROGRESS => false,
+            CURLOPT_PROGRESSFUNCTION => static function () use (&$playlist, $startedAt): int {
+                return (int)(connection_aborted() || ($playlist && hrtime(true) - $startedAt > 12_000_000_000));
+            },
             CURLOPT_BUFFERSIZE => 4096,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
@@ -351,7 +358,15 @@ class KPTV_Proxy
         header('Cache-Control: private, no-store');
         header('X-Content-Type-Options: nosniff');
         header('Content-Security-Policy: sandbox');
-        header('Access-Control-Allow-Origin: *');
+        $requestOrigin = $_SERVER['HTTP_ORIGIN'] ?? '';
+        $app = $this->parseOrigin(KPTV_URI);
+        if ($app && is_string($requestOrigin)) {
+            $defaultPort = $app['scheme'] === 'https' ? 443 : 80;
+            $origin = $app['port'] === $defaultPort ? substr($app['url'], 0, -strlen(':' . $defaultPort)) : $app['url'];
+            if ($requestOrigin === $origin) {
+                header('Access-Control-Allow-Origin: ' . $origin);
+            }
+        }
         header('Access-Control-Allow-Methods: GET, HEAD, OPTIONS');
         header('Access-Control-Allow-Headers: Range, Origin, Content-Type, Accept');
         header('Access-Control-Expose-Headers: Content-Length, Content-Range');

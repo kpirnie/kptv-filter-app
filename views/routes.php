@@ -292,6 +292,18 @@ $get_stream_routes = [
         'handler' => 'KPTV_Proxy@handleStreamPlayback'
     ],
 
+    [
+        'method' => 'HEAD',
+        'path' => '/proxy/stream',
+        'middleware' => ['auth_required'],
+        'handler' => 'KPTV_Proxy@handleStreamPlayback'
+    ],
+    [
+        'method' => 'OPTIONS',
+        'path' => '/proxy/stream',
+        'handler' => 'KPTV_Proxy@handleStreamPlayback'
+    ],
+
     // XtreamCodes API routes - Standard player_api.php endpoint
     [
         'method' => 'GET',
