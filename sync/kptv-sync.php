@@ -308,7 +308,7 @@ Options:
   --debug               Include a stack trace for fatal errors
   --check-all           Check all streams including inactive (testmissing only)
   --ignore <fields>     Fields to ignore during fixup (comma-separated)
-                        Available: tvg_id, logo, guide, name, channel
+                        Available: tvg_id, logo, tvg_group, guide, name, channel
   --force               Refresh all episode data, ignoring last_modified (episodes only)
   --sync-ls             Sync Live (including 24/7) and Series, the default
   --live-only           Sync Live and 24/7 only
