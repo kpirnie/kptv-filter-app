@@ -288,9 +288,25 @@ class KpDb
         $query = "UPDATE {$fullTable} SET {$setClause}{$whereClause}";
         $params = [...array_values($data), ...$whereParams];
 
-        $this->db->query($query)->bind($params)->execute();
+        $affected = $this->db->query($query)->bind($params)->execute();
 
-        return 1;
+        if ($affected === false) {
+            throw new \RuntimeException('Could not update database rows');
+        }
+
+        return $affected;
+    }
+
+    public function updateSeriesModified(int $userId, int $providerId, int $streamId, string $modified): void
+    {
+        $table = $this->tablePrefix . 'streams';
+        if ($this->db->query("UPDATE {$table} SET s_series_modified = ?, s_updated = s_updated
+                WHERE id = ? AND u_id = ? AND p_id = ?")
+            ->bind([$modified, $streamId, $userId, $providerId])
+            ->execute() === false
+        ) {
+            throw new \RuntimeException('Could not update series modification time');
+        }
     }
 
     public function delete(string $table, array $where): int

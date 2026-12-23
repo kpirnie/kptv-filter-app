@@ -54,11 +54,24 @@ class EpisodeSync
 
         $modified = $parser->fetchSeriesModified();
         $stale = [];
+        $seen = [];
+        $duplicates = [];
 
         foreach ($parents as $parent) {
             $seriesId = trim((string)($parent['s_extras'] ?? ''));
 
             if ($seriesId === '') {
+                continue;
+            }
+
+            if (isset($seen[$seriesId])) {
+                unset($stale[$seriesId]);
+                $duplicates[$seriesId] = true;
+                continue;
+            }
+            $seen[$seriesId] = true;
+
+            if (!array_key_exists($seriesId, $modified)) {
                 continue;
             }
 
@@ -69,10 +82,14 @@ class EpisodeSync
                 continue;
             }
 
-            $stale[$seriesId] = ['id' => (int)$parent['id'], 'modified' => $current];
+            $stale[$seriesId] = ['id' => (int)$parent['id'], 'modified' => $current, 'stored' => $stored];
         }
 
-        unset($parents, $modified);
+        $totals['errors'] += count($duplicates);
+        foreach (array_keys($duplicates) as $seriesId) {
+            echo "  Series {$seriesId}: multiple active streams share the same upstream ID\n";
+        }
+        unset($parents, $modified, $seen, $duplicates);
 
         if (empty($stale)) {
             echo "All series episode lists are current\n";
@@ -86,18 +103,21 @@ class EpisodeSync
             $totals['errors'] += count($batch) - count($seriesInfo);
 
             foreach ($seriesInfo as $seriesId => $info) {
-                if (empty($info['episodes'])) {
-                    continue;
+                try {
+                    $totals['episodes'] += $this->writeEpisodes(
+                        $userId,
+                        $providerId,
+                        $stale[$seriesId]['id'],
+                        (string)$seriesId,
+                        $stale[$seriesId]['modified'],
+                        $stale[$seriesId]['stored'],
+                        $info['episodes'],
+                        $parser
+                    );
+                } catch (\RuntimeException $error) {
+                    $totals['errors']++;
+                    echo "  Series {$seriesId}: {$error->getMessage()}\n";
                 }
-
-                $totals['episodes'] += $this->writeEpisodes(
-                    $userId,
-                    $providerId,
-                    $stale[$seriesId]['id'],
-                    $stale[$seriesId]['modified'],
-                    $info['episodes'],
-                    $parser
-                );
             }
 
             echo sprintf("  %s episodes written...\n", number_format($totals['episodes']));
@@ -111,7 +131,9 @@ class EpisodeSync
         int $userId,
         int $providerId,
         int $streamId,
+        string $seriesId,
         string $modified,
+        string $stored,
         array $seasons,
         XtremeCodesProvider $parser
     ): int {
@@ -119,20 +141,24 @@ class EpisodeSync
 
         foreach ($seasons as $seasonKey => $episodes) {
             if (!is_array($episodes)) {
-                continue;
+                throw new \RuntimeException('Invalid episode list for a season');
             }
 
             foreach ($episodes as $ep) {
-                $episodeId = (string)($ep['id'] ?? '');
+                $id = $ep['id'] ?? null;
+                if (!is_array($ep) || (!is_int($id) && !is_string($id)) || (string)$id === '') {
+                    throw new \RuntimeException('Episode response contains an invalid ID');
+                }
+                $episodeId = (string)$id;
 
-                if ($episodeId === '') {
-                    continue;
+                if (isset($records[$episodeId])) {
+                    throw new \RuntimeException('Episode response contains a duplicate ID');
                 }
 
                 $info = is_array($ep['info'] ?? null) ? $ep['info'] : [];
                 $ext = (string)($ep['container_extension'] ?? '');
 
-                $records[] = [
+                $records[$episodeId] = [
                     'u_id' => $userId,
                     'p_id' => $providerId,
                     's_id' => $streamId,
@@ -161,27 +187,72 @@ class EpisodeSync
             }
         }
 
-        if (empty($records)) {
-            return 0;
+        $providerScope = [
+            new WhereClause('u_id', $userId, ComparisonOperator::EQ),
+            new WhereClause('p_id', $providerId, ComparisonOperator::EQ),
+        ];
+        $episodeScope = [...$providerScope, new WhereClause('s_id', $streamId, ComparisonOperator::EQ)];
+        $this->db->transaction();
+
+        try {
+            $this->db->lockSyncProvider($userId, $providerId);
+            $parent = $this->db->get_one(
+                table: 'streams',
+                columns: ['s_series_modified'],
+                where: [
+                    ...$providerScope,
+                    new WhereClause('id', $streamId, ComparisonOperator::EQ),
+                    new WhereClause('s_type_id', self::TYPE_SERIES, ComparisonOperator::EQ),
+                    new WhereClause('s_active', 1, ComparisonOperator::EQ),
+                    new WhereClause('s_extras', $seriesId, ComparisonOperator::EQ),
+                ]
+            );
+
+            if (!$parent || (string)($parent['s_series_modified'] ?? '') !== $stored) {
+                throw new \RuntimeException('Series changed while its episodes were being fetched');
+            }
+
+            $existing = $this->db->get_all(
+                table: 'stream_episodes',
+                columns: ['id', 'se_prov_ep_id'],
+                where: $episodeScope
+            );
+            $currentIds = array_column($existing ?? [], 'id', 'se_prov_ep_id');
+            $new = [];
+            $written = 0;
+
+            foreach ($records as $episodeId => $record) {
+                if (!isset($currentIds[$episodeId])) {
+                    $new[] = $record;
+                    continue;
+                }
+
+                $written += $this->db->update(
+                    table: 'stream_episodes',
+                    where: [...$episodeScope, new WhereClause('id', $currentIds[$episodeId], ComparisonOperator::EQ)],
+                    data: $record
+                );
+                unset($currentIds[$episodeId]);
+            }
+
+            if ($new) {
+                $this->db->insert_many(table: 'stream_episodes', data: $new, ignore_duplicates: false, batch_size: 500);
+                $written += count($new);
+            }
+
+            foreach (array_chunk(array_values($currentIds), 500) as $obsoleteIds) {
+                $this->db->delete('stream_episodes', [
+                    ...$episodeScope,
+                    new WhereClause('id', $obsoleteIds, ComparisonOperator::IN),
+                ]);
+            }
+
+            $this->db->updateSeriesModified($userId, $providerId, $streamId, $modified);
+            $this->db->commit();
+            return $written;
+        } catch (\Throwable $error) {
+            $this->db->rollback();
+            throw $error;
         }
-
-        $this->db->delete(
-            table: 'stream_episodes',
-            where: [new WhereClause('s_id', $streamId, ComparisonOperator::EQ)]
-        );
-
-        $this->db->insert_many(
-            table: 'stream_episodes',
-            data: $records,
-            ignore_duplicates: true,
-            batch_size: 500
-        );
-
-        $this->db->execute_raw(
-            "UPDATE kptv_streams SET s_series_modified = ?, s_updated = s_updated WHERE id = ?",
-            [$modified, $streamId]
-        );
-
-        return count($records);
     }
 }
