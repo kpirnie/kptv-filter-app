@@ -7,6 +7,7 @@ namespace Kptv\IptvSync;
 use Kptv\IptvSync\KpDb;
 use Kptv\IptvSync\Database\WhereClause;
 use Kptv\IptvSync\Database\ComparisonOperator;
+use Kptv\IptvSync\Database\OrderByClause;
 use Kptv\IptvSync\Parsers\ProviderFactory;
 
 class GroupBackfill
@@ -25,7 +26,7 @@ class GroupBackfill
         $parser = ProviderFactory::create($provider);
 
         echo "Fetching streams from provider...\n";
-        $groupByUri = [];
+        $groups = [];
         foreach ($skipVod ? [0, 10] : [null] as $type) {
             $rawStreams = $parser->fetchStreams($type);
 
@@ -37,7 +38,12 @@ class GroupBackfill
                     continue;
                 }
 
-                $groupByUri[$uri] = $group;
+                $key = $this->streamKey($stream);
+                if (!array_key_exists($key, $groups)) {
+                    $groups[$key] = $group;
+                } elseif ($groups[$key] !== $group) {
+                    $groups[$key] = null;
+                }
             }
 
             unset($rawStreams);
@@ -45,14 +51,14 @@ class GroupBackfill
 
         gc_collect_cycles();
 
-        echo sprintf("Built %s group mappings\n", number_format(count($groupByUri)));
+        echo sprintf("Built %s group mappings\n", number_format(count($groups)));
 
-        if (empty($groupByUri)) {
+        if (empty($groups)) {
             return 0;
         }
 
         $updated = 0;
-        $offset = 0;
+        $lastId = 0;
         $where = [
             new WhereClause('u_id', $userId, ComparisonOperator::EQ),
             new WhereClause('p_id', $providerId, ComparisonOperator::EQ)
@@ -64,10 +70,10 @@ class GroupBackfill
         while (true) {
             $dbStreams = $this->db->get_all(
                 table: 'streams',
-                columns: ['id', 's_stream_uri', 's_tvg_group'],
-                where: $where,
-                limit: self::CHUNK,
-                offset: $offset
+                columns: ['id', 's_type_id', 's_orig_name', 's_stream_uri', 's_tvg_group'],
+                where: [...$where, new WhereClause('id', $lastId, ComparisonOperator::GT)],
+                order_by: [new OrderByClause('id')],
+                limit: self::CHUNK
             );
 
             if (empty($dbStreams)) {
@@ -75,29 +81,26 @@ class GroupBackfill
             }
 
             foreach ($dbStreams as $stream) {
-                $uri = (string)$stream['s_stream_uri'];
+                $lastId = $stream['id'];
+                $group = $groups[$this->streamKey($stream)] ?? null;
 
-                if (!isset($groupByUri[$uri])) {
+                if ($group === null || (string)$stream['s_tvg_group'] !== '') {
                     continue;
                 }
 
-                if ((string)($stream['s_tvg_group'] ?? '') === $groupByUri[$uri]) {
-                    continue;
-                }
+                $changed = $this->db->updateStreamFields($userId, $providerId, (int)$lastId, ['s_tvg_group' => $group], [
+                    new WhereClause('s_type_id', $stream['s_type_id'], ComparisonOperator::EQ),
+                    new WhereClause('s_orig_name', $stream['s_orig_name'], ComparisonOperator::EQ),
+                    new WhereClause('s_stream_uri', $stream['s_stream_uri'], ComparisonOperator::EQ),
+                    new WhereClause("COALESCE(s_tvg_group, '')", '', ComparisonOperator::EQ),
+                ]);
+                $updated += $changed;
 
-                $this->db->execute_raw(
-                    "UPDATE kptv_streams SET s_tvg_group = ?, s_updated = s_updated WHERE id = ?",
-                    [$groupByUri[$uri], $stream['id']]
-                );
-
-                $updated++;
-
-                if ($updated % 500 === 0) {
+                if ($changed && $updated % 500 === 0) {
                     echo sprintf("  Updated %s groups...\n", number_format($updated));
                 }
             }
 
-            $offset += self::CHUNK;
             unset($dbStreams);
             gc_collect_cycles();
         }
@@ -105,5 +108,14 @@ class GroupBackfill
         echo sprintf("Updated %s stream groups\n", number_format($updated));
 
         return $updated;
+    }
+
+    private function streamKey(array $stream): string
+    {
+        return serialize([
+            (int)($stream['s_type_id'] ?? 0),
+            (string)($stream['s_orig_name'] ?? ''),
+            (string)($stream['s_stream_uri'] ?? ''),
+        ]);
     }
 }

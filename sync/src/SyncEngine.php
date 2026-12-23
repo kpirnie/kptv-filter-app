@@ -346,7 +346,9 @@ class SyncEngine
         if ($typeUpdates) {
             $reclassified = 0;
             foreach ($typeUpdates as $streamId) {
-                $changed = $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_type_id' => 5], 0);
+                $changed = $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_type_id' => 5], [
+                    new WhereClause('s_type_id', 0, ComparisonOperator::EQ),
+                ]);
                 if ($changed) {
                     $updatedIds[$streamId] = true;
                 }

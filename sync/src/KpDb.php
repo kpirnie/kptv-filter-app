@@ -302,19 +302,20 @@ class KpDb
         int $providerId,
         int $streamId,
         array $data,
-        ?int $expectedType = null
+        array $where = []
     ): int {
         $table = $this->tablePrefix . 'streams';
         $set = implode(', ', array_map(static fn ($column) => "{$column} = ?", array_keys($data)));
-        $sql = "UPDATE {$table} SET {$set}, s_updated = s_updated WHERE id = ? AND u_id = ? AND p_id = ?";
-        $params = [...array_values($data), $streamId, $userId, $providerId];
+        [$scope, $params] = $this->buildWhereClause([
+            new WhereClause('id', $streamId, ComparisonOperator::EQ),
+            new WhereClause('u_id', $userId, ComparisonOperator::EQ),
+            new WhereClause('p_id', $providerId, ComparisonOperator::EQ),
+            ...$where,
+        ]);
 
-        if ($expectedType !== null) {
-            $sql .= ' AND s_type_id = ?';
-            $params[] = $expectedType;
-        }
-
-        $affected = $this->db->query($sql)->bind($params)->execute();
+        $affected = $this->db->query("UPDATE {$table} SET {$set}, s_updated = s_updated{$scope}")
+            ->bind([...array_values($data), ...$params])
+            ->execute();
         if ($affected === false) {
             throw new \RuntimeException('Could not update stream');
         }
