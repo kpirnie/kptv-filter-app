@@ -1209,9 +1209,15 @@ if (! class_exists('KPTV_User')) {
                 return;
             }
 
-            $this->query('UPDATE kptv_users SET export_token = ? WHERE id = ?')
-                ->bind([\KPT\Crypto::generateToken(48), $user->id])
-                ->execute();
+            try {
+                if (KPTV::getExportToken((int)$user->id, replace: true) === '') {
+                    throw new Exception('No active user found for export-token rotation.');
+                }
+            } catch (\Throwable $e) {
+                \KPT\Logger::error('Export token rotation failed', ['user_id' => $user->id]);
+                KPTV::message_with_redirect('/users/changepass', 'danger', 'Could not regenerate your export token.');
+                return;
+            }
 
             // invalidate the cache
             \KPT\Cache::delete('export_token_' . $user->id);

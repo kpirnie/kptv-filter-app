@@ -1645,24 +1645,15 @@ if (! class_exists('KPTV_Static')) {
         /**
          * Get the stable export token for a user
          */
-        public static function getExportToken(int $userId): string
+        public static function getExportToken(int $userId, bool $replace = false): string
         {
-            $db   = new \KPT\Database(self::get_setting('database'));
-            $user = $db->query('SELECT export_token FROM kptv_users WHERE id = ?')
-                ->bind([$userId])
+            $db = new \KPT\Database(self::get_setting('database'));
+            $user = $db->query('CALL GetOrIssueExportToken(?, ?, ?)')
+                ->bind([$userId, \KPT\Crypto::generateToken(48), (int)$replace])
                 ->single()
                 ->fetch();
 
-            // generate one if it doesn't exist (existing users)
-            if (!$user || empty($user->export_token)) {
-                $token = \KPT\Crypto::generateToken(48);
-                $db->query('UPDATE kptv_users SET export_token = ? WHERE id = ?')
-                    ->bind([$token, $userId])
-                    ->execute();
-                return $token;
-            }
-
-            return $user->export_token;
+            return (string)($user->export_token ?? '');
         }
 
         /**
