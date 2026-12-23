@@ -553,6 +553,17 @@ if (! class_exists('KPTV_User')) {
         }
 
         /**
+         * Hash a password for a new user account.
+         *
+         * @param string $password Validated password
+         * @return string
+         */
+        public static function hashPassword(string $password): string
+        {
+            return password_hash($password, self::HASH_ALGO, self::HASH_OPTIONS);
+        }
+
+        /**
          * Create a new user account in database
          * 
          * Process:
@@ -570,7 +581,7 @@ if (! class_exists('KPTV_User')) {
             $hash = bin2hex(random_bytes(32));
 
             // Hash password directly - NO ENCRYPTION
-            $password = password_hash($input['password2'], self::HASH_ALGO, self::HASH_OPTIONS);
+            $password = self::hashPassword($input['password2']);
 
             $userId = $this->query('INSERT INTO kptv_users (u_name, u_pass, u_hash, u_email, u_lname, u_fname, u_created) 
                                    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)')

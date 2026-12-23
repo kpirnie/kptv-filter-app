@@ -20,6 +20,45 @@ $dbconf = (array) \KPTV::get_setting('database');
 // fire up the datatables class
 $dt = new \KPT\DataTables($dbconf);
 
+// prepare the admin add request before the generic insert handler
+$action = $_POST['action'] ?? '';
+if (!is_string($action) || ($action !== '' && !preg_match('/\A[a-zA-Z0-9_.-]+\z/', $action))) {
+    http_response_code(400);
+    header('Content-Type: application/json');
+    echo json_encode(['success' => false, 'message' => 'Invalid action.']);
+    exit;
+}
+
+if ($action === 'add_record') {
+    $token = $_SERVER['HTTP_X_KPT_DATATABLES_TOKEN'] ?? $_POST['_token'] ?? '';
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !is_string($token) || !hash_equals($dt->getCsrfToken(), $token)) {
+        http_response_code(403);
+        header('Content-Type: application/json');
+        echo json_encode(['success' => false, 'message' => 'Invalid or missing security token']);
+        exit;
+    }
+
+    $password = $_POST['u_pass'] ?? null;
+    $username = $_POST['u_name'] ?? null;
+    $email = $_POST['u_email'] ?? null;
+    if (!is_string($password) || !\KPT\Validate::passwordStrength($password)
+        || !is_string($username) || !\KPT\Validate::username($username)
+        || !is_string($email) || !\KPT\Validate::email($email)
+    ) {
+        http_response_code(400);
+        header('Content-Type: application/json');
+        echo json_encode(['success' => false, 'message' => 'Enter a valid username, email address, and strong password.']);
+        exit;
+    }
+
+    // append the server values after any submitted fields the handler normalizes
+    unset($_POST['u_pass'], $_POST['u_hash'], $_POST['u_name'], $_POST['u_email']);
+    $_POST['u_pass'] = \KPTV_User::hashPassword($password);
+    $_POST['u_hash'] = bin2hex(random_bytes(32));
+    $_POST['u_name'] = $username;
+    $_POST['u_email'] = $email;
+}
+
 // setup the forms
 $formFieldsConfig = \KPTV::view_configs('users')->form ?? [];
 
@@ -38,6 +77,10 @@ $addForm = array_slice($addForm, 0, $pos, true)
         'tab' => 'general',
     ]]
     + array_slice($addForm, $pos, null, true);
+
+if ($action === 'add_record') {
+    $addForm['u_hash'] = ['type' => 'hidden'];
+}
 
 // make the u_active, u_role, locked_until fields read-only/disabled if we're editting our own record
 $editingId = isset($_GET['action']) && $_GET['action'] === 'fetch_record'
