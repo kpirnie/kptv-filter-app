@@ -28,7 +28,7 @@ $active_value = $valid_active[$active_filter] ?? null;
 $userId = \KPTV_User::get_current_user()->id;
 
 // setup the stream forms and actions
-$viewConfig = \KPTV::view_configs('streams', userId: $userId);
+$viewConfig = \KPTV::view_configs('streams', userId: $userId, streamActive: $active_value);
 $formFieldsConfig = $viewConfig->form ?? [];
 $rowActionsConfig = $viewConfig->row ?? [];
 $bulkActionsConfig = $viewConfig->bulk ?? [];
