@@ -48,7 +48,21 @@ class KpDb
             unset($settings->server, $settings->port, $settings->schema, $settings->username, $settings->password, $settings->charset, $settings->collation);
         }
 
-        $this->db = new Database($settings);
+        $this->db = new class ($settings) extends Database {
+            public function execute(): mixed
+            {
+                $result = parent::execute();
+                $query = $this->current_query ?? '';
+
+                // A CALL can leave result sets pending even when no rows are needed.
+                if (str_starts_with($query, 'CALL ')) {
+                    $statement = $this->stmt_cache[$query] ?? null;
+                    $statement?->closeCursor();
+                }
+
+                return $result;
+            }
+        };
     }
 
     /**
