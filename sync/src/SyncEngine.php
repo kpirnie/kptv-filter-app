@@ -102,14 +102,14 @@ class SyncEngine
         $this->db->transaction();
         try {
             $this->db->lockSyncProvider($userId, $providerId);
-            $this->db->delete('stream_temp', $scope);
+            $this->clearStage($userId, $providerId, $type, $scope);
             $this->stageStreams($rawStreams, $userId, $providerId);
             unset($rawStreams);
 
             echo "Syncing to main streams table...\n";
-            $syncedCount = $this->syncTempToStreams($userId, $providerId, $scope, $otherScope);
+            $syncedCount = $this->syncTempToStreams($userId, $providerId, $type, $scope, $otherScope);
 
-            $this->db->delete('stream_temp', $scope);
+            $this->clearStage($userId, $providerId, $type, $scope);
             $this->db->commit();
         } catch (\Throwable $error) {
             $this->db->rollback();
@@ -118,6 +118,16 @@ class SyncEngine
 
         echo sprintf("Sync complete: %s streams processed\n", number_format($syncedCount));
         return $syncedCount;
+    }
+
+    private function clearStage(int $userId, int $providerId, int $type, array $scope): void
+    {
+        if ($this->db->usesAppProcedures()) {
+            $this->db->call_proc('ClearOwnedSyncStage', [$userId, $providerId, $type]);
+            return;
+        }
+
+        $this->db->delete('stream_temp', $scope);
     }
 
     private function stageStreams(array $rawStreams, int $userId, int $providerId): void
@@ -166,14 +176,24 @@ class SyncEngine
         echo sprintf("Inserted %s records into temporary table\n", number_format($insertedCount));
     }
 
-    private function syncTempToStreams(int $userId, int $providerId, array $scope, array $otherScope): int
-    {
-        $existingStreams = $this->db->get_all(
-            table: 'streams',
-            columns: ['id', 's_type_id', 's_other', 's_orig_name', 's_stream_uri', 's_updated'],
-            where: $scope,
-            order_by: [new OrderByClause('id')]
-        );
+    private function syncTempToStreams(
+        int $userId,
+        int $providerId,
+        int $type,
+        array $scope,
+        array $otherScope
+    ): int {
+        $useProcedures = $this->db->usesAppProcedures();
+        $args = [$userId, $providerId, $type];
+
+        $existingStreams = $useProcedures
+            ? $this->db->call_proc('ListOwnedSyncStreamCandidates', $args, fetch: true)
+            : $this->db->get_all(
+                table: 'streams',
+                columns: ['id', 's_type_id', 's_other', 's_orig_name', 's_stream_uri', 's_updated'],
+                where: $scope,
+                order_by: [new OrderByClause('id')]
+            );
 
         // Build lookups for exact pairs and for matching existing rows after a provider change
         $existingByName = [];
@@ -193,10 +213,9 @@ class SyncEngine
         }
         unset($existingStreams);
 
-        $tempStreams = $this->db->get_all(
-            table: 'stream_temp',
-            where: $scope
-        );
+        $tempStreams = $useProcedures
+            ? $this->db->call_proc('ListOwnedSyncStage', $args, fetch: true)
+            : $this->db->get_all(table: 'stream_temp', where: $scope, order_by: [new OrderByClause('id')]);
 
         if (empty($tempStreams)) {
             echo "No streams in temporary table\n";

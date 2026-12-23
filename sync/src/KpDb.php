@@ -405,9 +405,13 @@ class KpDb
             return;
         }
 
-        $table = $this->tablePrefix . 'stream_providers';
-        $rows = $this->db->query("SELECT id FROM {$table} WHERE id = ? AND u_id = ? FOR UPDATE")
-            ->bind([$providerId, $userId])->asArray()->many()->fetch();
+        if ($this->usesAppProcedures()) {
+            $rows = $this->call_proc('LockOwnedSyncProvider', [$userId, $providerId], fetch: true);
+        } else {
+            $table = $this->tablePrefix . 'stream_providers';
+            $rows = $this->db->query("SELECT id FROM {$table} WHERE id = ? AND u_id = ? FOR UPDATE")
+                ->bind([$providerId, $userId])->asArray()->many()->fetch();
+        }
 
         if (empty($rows)) {
             throw new \RuntimeException('Sync provider no longer exists');
