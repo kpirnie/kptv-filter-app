@@ -114,91 +114,78 @@ if (! class_exists('KPTV_User')) {
                 return;
             }
 
-            // try to create the user account
             try {
+                $status = $this->query('CALL CheckAccountRegistration(?, ?)')
+                    ->bind([$input['username'], $input['email']])
+                    ->single()
+                    ->fetch();
 
-                // create
-                $this->createUserAccount($input);
+                if (!$status) {
+                    throw new Exception('Could not check registration details.');
+                }
 
-                // if no exceptions occurred, redirect with a message
+                $pendingHash = $status->pending_password_hash;
+                if ($pendingHash && password_verify($input['password2'], $pendingHash)) {
+                    $this->createUserAccount($input, $pendingHash);
+                } elseif ((int)$status->username_used || (int)$status->email_used) {
+                    $this->processErrors(['An account already uses that username or email address.']);
+                    return;
+                } else {
+                    $this->createUserAccount($input);
+                }
+
                 KPTV::message_with_redirect(
                     '/',
                     'success',
-                    'Your account has been created, but there is one more step. Please check your email for your activation link.'
+                    'Please check your email for your activation link. It expires after 24 hours.'
                 );
-
-                // whoopsie... log the error then process it
-            } catch (Exception $e) {
-                \KPT\Logger::error('Registration failed', ['message' => $e->getMessage()]);
-                $this->processErrors(["Registration failed: " . $e->getMessage()]);
+            } catch (\Throwable $error) {
+                \KPT\Logger::error('Could not complete account registration.');
+                $this->processErrors(['Could not complete registration. Submit the same details again to request another activation link.']);
             }
         }
 
         /**
-         * Validate a user's account via activation link
-         * 
-         * @return void
-         * @throws Exception On invalid activation request or database error
+         * Activate an account after the emailed link is submitted.
          */
         public function validate_user(): void
         {
+            $token = $_POST['v'] ?? '';
+            $email = $_POST['e'] ?? '';
 
-            // if the querystrings are empty
-            if (empty($_GET['v']) || empty($_GET['e'])) {
-
-                // show a message and go no further
-                KPTV::show_message('danger', '<p>Please make sure you are clicking the link in the email you received.</p>');
+            if (!is_string($token) || !preg_match('/\A[a-f0-9]{64}\z/', $token)
+                || !is_string($email) || !\KPT\Validate::email($email)
+            ) {
+                KPTV::message_with_redirect('/users/register', 'danger', 'This activation link is invalid or has expired.');
                 return;
             }
 
-            // make sure the strings are sanitized
-            $hash = \KPT\Sanitize::string($_GET['v']);
-            $email = \KPT\Sanitize::string($_GET['e']);
-
-            // try to validate the user
             try {
-
-                // get the user record first
-                $user = $this->query('SELECT id FROM kptv_users WHERE u_email = ? AND u_hash = ? AND u_active = 0')
-                    ->bind([$email, $hash])
+                $result = $this->query('CALL ActivatePendingAccount(?, ?, ?)')
+                    ->bind([$email, hash('sha256', $token), $token])
                     ->single()
                     ->fetch();
 
-                // if we don't have a record
-                if (! $user) {
-                    throw new Exception("Invalid validation request");
-                }
-
-                // made it here, so let's try to update the record.
-                $success = $this->query('UPDATE kptv_users SET u_active = 1, u_hash = "", u_updated = CURRENT_TIMESTAMP WHERE id = ?')
-                    ->bind([$user->id])
-                    ->execute();
-
-                // if it was successfully updated
-                if ($success) {
-
-                    // send out the welcome email
-                    $this->sendWelcomeEmail($email);
-
-                    // show a message and redirect
+                if ((int)($result->changed ?? 0) !== 1) {
                     KPTV::message_with_redirect(
-                        '/users/login',
-                        'success',
-                        'Your account is now active, feel free to login.'
+                        '/users/register',
+                        'danger',
+                        'This activation link is invalid or has expired. Enter the same registration details to request a new link.'
                     );
-
-                    // whoops... something went wrong, so throw an exception
-                } else {
-                    throw new Exception("Validation failed for hash: $hash, email: $email");
+                    return;
                 }
-
-                // whoopsie...  
-            } catch (Exception $e) {
-
-                // log the error and process it
-                \KPT\Logger::error('Account validation failed', ['message' => $e->getMessage()]);
-                $this->processErrors(["Account validation failed: " . $e->getMessage()]);
+            } catch (\Throwable $error) {
+                \KPT\Logger::error('Could not activate an account.');
+                KPTV::message_with_redirect('/users/register', 'danger', 'Could not activate your account. Please try again.');
+                return;
             }
+
+            try {
+                $this->sendWelcomeEmail($email);
+            } catch (\Throwable $error) {
+                \KPT\Logger::error('Could not send the account welcome email.');
+            }
+            KPTV::message_with_redirect('/users/login', 'success', 'Your account is now active. Please sign in.');
         }
 
         /**
@@ -526,8 +513,8 @@ if (! class_exists('KPTV_User')) {
                 'lastName'  => \KPT\Sanitize::string($input['frmLastName'] ?? ''),
                 'username'  => \KPT\Sanitize::string($input['frmUsername'] ?? ''),
                 'email'     => \KPT\Sanitize::string($input['frmMainEmail'] ?? ''),
-                'password1' => mb_trim($input['frmPassword1']) ?? '',
-                'password2' => mb_trim($input['frmPassword2']) ?? ''
+                'password1' => is_string($input['frmPassword1'] ?? null) ? mb_trim($input['frmPassword1']) : '',
+                'password2' => is_string($input['frmPassword2'] ?? null) ? mb_trim($input['frmPassword2']) : ''
             ];
         }
 
@@ -554,7 +541,6 @@ if (! class_exists('KPTV_User')) {
          * 
          * Checks:
          * - Valid format (alphanumeric + underscores)
-         * - Not already in use
          * 
          * @param array $input Sanitized input data
          * @param array &$errors Reference to error collection array
@@ -564,8 +550,7 @@ if (! class_exists('KPTV_User')) {
         {
             if (!\KPT\Validate::username($input['username'])) {
                 $errors[] = 'The username you have typed in is not valid.';
-            } elseif ($this->check_username_exists($input['username'])) {
-                $errors[] = 'The username you have typed in already exists.';
+
             }
         }
 
@@ -574,7 +559,6 @@ if (! class_exists('KPTV_User')) {
          * 
          * Checks:
          * - Valid email format
-         * - Not already registered
          * 
          * @param array $input Sanitized input data
          * @param array &$errors Reference to error collection array
@@ -584,8 +568,7 @@ if (! class_exists('KPTV_User')) {
         {
             if (!\KPT\Validate::email($input['email'])) {
                 $errors[] = 'The email address you have typed in is not valid.';
-            } elseif ($this->check_email_exists($input['email'])) {
-                $errors[] = 'The email address you have typed in already exists.';
+
             }
         }
 
@@ -621,104 +604,52 @@ if (! class_exists('KPTV_User')) {
         }
 
         /**
-         * Create a new user account in database
-         * 
-         * Process:
-         * 1. Generate activation hash
-         * 2. Hash password directly (NO ENCRYPTION)
-         * 3. Insert new user record
-         * 4. Send activation email
-         * 
-         * @param array $input Validated registration data
-         * @return void
-         * @throws Exception On database insertion failure
+         * Create a new account or renew an existing pending activation.
          */
-        private function createUserAccount(array $input): void
+        private function createUserAccount(array $input, ?string $pendingHash = null): void
         {
-            $hash = bin2hex(random_bytes(32));
+            $token = bin2hex(random_bytes(32));
+            $hash = hash('sha256', $token);
 
-            // Hash password directly - NO ENCRYPTION
-            $password = self::hashPassword($input['password2']);
-
-            $userId = $this->query('INSERT INTO kptv_users (u_name, u_pass, u_hash, u_email, u_lname, u_fname, u_created) 
-                                   VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)')
-                ->bind([
-                    $input['username'],
-                    $password,
-                    $hash,
-                    $input['email'],
-                    $input['lastName'],
-                    $input['firstName']
-                ])
-                ->execute();
-
-            if (!$userId) {
-                throw new Exception("Failed to create user account");
+            if ($pendingHash !== null) {
+                $user = $this->query('CALL RenewPendingAccountActivation(?, ?, ?, ?)')
+                    ->bind([$input['username'], $input['email'], $pendingHash, $hash])
+                    ->single()
+                    ->fetch();
+            } else {
+                $user = $this->query('CALL CreatePendingAccount(?, ?, ?, ?, ?, ?)')
+                    ->bind([
+                        $input['username'],
+                        self::hashPassword($input['password2']),
+                        $hash,
+                        $input['email'],
+                        $input['lastName'],
+                        $input['firstName'],
+                    ])
+                    ->single()
+                    ->fetch();
             }
 
-            $this->sendActivationEmail($input['firstName'], $input['email'], $hash);
+            if (!$user || !$this->sendActivationEmail($user->u_fname ?? '', $user->u_email, $token)) {
+                throw new Exception('Could not send an account activation email.');
+            }
         }
 
         /**
-         * Check if username exists in database
-         * 
-         * @param string $username Username to check
-         * @return bool True if username exists
+         * Send the single-use account activation link.
          */
-        private function check_username_exists(string $username): bool
+        private function sendActivationEmail(string $name, string $email, string $token): bool
         {
-            $result = $this->query('SELECT id FROM kptv_users WHERE u_name = ?')
-                ->bind([$username])
-                ->single()
-                ->fetch();
+            // The fragment keeps activation credentials out of HTTP request logs.
+            $url = KPTV_URI . 'validate#' . http_build_query(['v' => $token, 'e' => $email], '', '&', PHP_QUERY_RFC3986);
+            $link = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+            $message = '<h1>Welcome</h1><p>Hey ' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8')
+                . ', thanks for signing up.</p><p><a href="' . $link . '">Activate your account</a>.</p>'
+                . '<p>This link expires in 24 hours and can be used once.</p><p>Thanks,<br />Kevin</p>';
+            $plainText = "Hey {$name}, thanks for signing up.\n\nActivate your account: {$url}"
+                . "\n\nThis link expires in 24 hours and can be used once.\n\nThanks,\nKevin";
 
-            return $result !== false;
-        }
-
-        /**
-         * Check if email exists in database
-         * 
-         * @param string $email Email to check
-         * @return bool True if email exists
-         */
-        private function check_email_exists(string $email): bool
-        {
-            $result = $this->query('SELECT id FROM kptv_users WHERE u_email = ?')
-                ->bind([$email])
-                ->single()
-                ->fetch();
-
-            return $result !== false;
-        }
-
-        /**
-         * Send account activation email
-         * 
-         * @param string $name User's first name
-         * @param string $email User's email address
-         * @param string $hash Activation hash
-         * @return void
-         */
-        private function sendActivationEmail(string $name, string $email, string $hash): void
-        {
-            $activationLink = sprintf(
-                '%svalidate?v=%s&e=%s',
-                KPTV_URI,
-                urlencode($hash),
-                urlencode($email)
-            );
-
-            $message = sprintf(
-                "<h1>Welcome</h1>
-                <p>Hey %s, thanks for signing up. There is one more step... you will need to activate your account.</p>
-                <p>Please click this link to finalize your registration: <a href='%s'>%s</a></p>
-                <p>Thanks,<br />Kevin</p>",
-                htmlspecialchars($name),
-                $activationLink,
-                $activationLink
-            );
-
-            KPTV::send_email([$email, $name], 'There\'s One Last Step', $message);
+            return KPTV::send_email([$email, $name], 'Activate Your Account', $message, allowDebug: false, plainText: $plainText);
         }
 
         /**

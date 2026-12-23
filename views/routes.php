@@ -228,7 +228,8 @@ $get_user_routes = [
     [
         'method' => 'GET',
         'path' => '/validate',
-        'handler' => 'KPTV_User@validate_user' // Class@Method
+        'handler' => 'view:pages/users/activate.php',
+        'should_cache' => false,
     ],
 ];
 
@@ -391,6 +392,14 @@ $get_admin_routes = [
 
 // User-related POST routes
 $post_user_routes = [
+
+    // Account activation confirmation
+    [
+        'method' => 'POST',
+        'path' => '/validate',
+        'middleware' => ['csrf_protection', 'auth_rate_limit'],
+        'handler' => 'KPTV_User@validate_user'
+    ],
 
     // Logout form submission
     [

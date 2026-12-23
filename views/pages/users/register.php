@@ -33,7 +33,7 @@ if (KPTV_User::is_user_logged_in()) {
                 'info',
                 '<ul class="uk-list uk-list-disc uk-margin-remove-top">
                     <li>* - Fields are required.</li>
-                    <li>You will be sent a confirmation email.</li>
+                    <li>Check your email for an activation link. If it expires, submit the same registration details for a new link.</li>
                     <li>You must use a complicated password.  It must be between 8 and 64 characters long consisting of upper and lowercase letters, numbers, and the following special characters: <code>!@#$%*</code></li>
                 </ul>
                 '
