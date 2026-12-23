@@ -52,18 +52,6 @@ $_config = KPTV::get_full_config();
 // setup the database config definitions
 $_db = $_config->database ?? new stdClass();
 
-// normalize database settings for sqlite-first operation
-//if (!isset($_db->driver) || $_db->driver === '') {
-//    $_db->driver = 'sqlite';
-//}
-//if ($_db->driver === 'sqlite') {
-//    if (!isset($_db->path) || $_db->path === '') {
-//        $_db->path = '/var/lib/data/kptv.sqlite';
-//    } elseif (is_dir((string) $_db->path) || str_ends_with((string) $_db->path, '/')) {
-//        $_db->path = rtrim((string) $_db->path, '/') . '/kptv.sqlite';
-//    }
-//}
-
 // hold the database config in the global config for easy access
 $_config->database = $_db;
 
@@ -92,13 +80,6 @@ if ($_debug) {
 
 // initialize the logger
 new \KPT\Logger(KPTV_DEBUG);
-
-/*echo \KPT\Crypto::encrypt(
-    'wRxPQ1oCSwAbQ1OYEXDNNAS7hzi3NkrN',
-    \KPTV::get_setting('mainkey'),
-    \KPTV::get_setting('mainsecret')
-);
-exit;*/
 
 // hold our constant definitions
 defined('DB_DRIVER') || define('DB_DRIVER', (string)($_db->driver ?? 'sqlite'));
