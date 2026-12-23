@@ -738,8 +738,7 @@ if (! class_exists('KPTV_User')) {
         private function authenticateUser(string $username, string $password): void
         {
 
-            $user = $this->query('SELECT id, u_pass, locked_until > CURRENT_TIMESTAMP AS is_locked
-                    FROM kptv_users WHERE u_name = ? AND u_active = 1')
+            $user = $this->query('CALL GetActiveLoginCredential(?)')
                 ->bind([$username])
                 ->single()
                 ->fetch();
@@ -765,14 +764,12 @@ if (! class_exists('KPTV_User')) {
 
             // issue the session only if the verified credentials and access are still current
             $sessionToken = \KPT\Crypto::generateToken(48);
-            $result = $this->query('UPDATE kptv_users
-                    SET u_pass = ?, session_token = ?, login_attempts = 0, locked_until = NULL, last_login = CURRENT_TIMESTAMP
-                    WHERE id = ? AND u_active = 1 AND BINARY u_pass = BINARY ?
-                        AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)')
-                ->bind([$passwordHash, $sessionToken, $user->id, $currentHash])
-                ->execute();
+            $result = $this->query('CALL IssueUserSession(?, ?, ?, ?)')
+                ->bind([$user->id, $currentHash, $passwordHash, $sessionToken])
+                ->single()
+                ->fetch();
 
-            if ($result !== 1) {
+            if ((int)($result->changed ?? 0) !== 1) {
                 throw new Exception('Invalid username or password.');
             }
 
@@ -803,15 +800,8 @@ if (! class_exists('KPTV_User')) {
          */
         private function incrementLoginAttempts(int $userId, string $currentHash): void
         {
-            $this->query('UPDATE kptv_users
-                    SET locked_until = CASE
-                        WHEN login_attempts + 1 >= ? THEN DATE_ADD(CURRENT_TIMESTAMP, INTERVAL ' . self::LOCKOUT_TIME . ' SECOND)
-                        ELSE locked_until
-                    END,
-                    login_attempts = LEAST(login_attempts + 1, ?)
-                    WHERE id = ? AND u_active = 1 AND BINARY u_pass = BINARY ?
-                        AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)')
-                ->bind([self::MAX_LOGIN_ATTEMPTS, self::MAX_LOGIN_ATTEMPTS, $userId, $currentHash])
+            $this->query('CALL RecordFailedLogin(?, ?, ?, ?)')
+                ->bind([$userId, $currentHash, self::MAX_LOGIN_ATTEMPTS, self::LOCKOUT_TIME])
                 ->execute();
         }
 
