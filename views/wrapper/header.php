@@ -43,7 +43,7 @@ $route_path = $current_route->path;
     <?php echo \KPT\DataTables::getCssIncludes('uikit', true, (!KPTV_DEBUG)); ?>
     <?php KPTV::include_css(); ?>
     <link rel="stylesheet" href="/assets/css/custom.css?_=<?php echo time(); ?>" />
-    <link rel="icon" type="image/png" href="/assets/images/kptv-icon.png" />
+    <link rel="icon" type="image/png" href="/assets/images/kptv-icon.webp" />
     <meta name="csrf-token" content="<?php echo \KPT\Token::generate('csrf'); ?>">
 </head>
 

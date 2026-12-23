@@ -27,8 +27,7 @@ $user_for_export = $currentUser ? KPTV::getExportToken($currentUser->id) : '';
             <!-- Logo -->
             <div class="uk-navbar-left">
                 <a href="/" class="uk-navbar-item kptv-logo">
-                    <img src="/assets/images/kptv-logo.png" alt="KPTV Logo">
-                    <span class="kptv-logo-text">Stream Manager</span>
+                    <img src="/assets/images/kptv-logo.webp" alt="KPTV Logo">
                 </a>
             </div>
 
