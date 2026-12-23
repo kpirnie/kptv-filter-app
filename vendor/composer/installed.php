@@ -3,7 +3,7 @@
         'name' => 'kevinpirnie/kp-kptv-filter-app',
         'pretty_version' => 'dev-develop',
         'version' => 'dev-develop',
-        'reference' => '8328015d8ac18ba48a2c2e7bef32c0203c1a513a',
+        'reference' => '5f680b7ba11b11d7bddff2deaf382e67ee182d51',
         'type' => 'project',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -13,7 +13,7 @@
         'kevinpirnie/kp-kptv-filter-app' => array(
             'pretty_version' => 'dev-develop',
             'version' => 'dev-develop',
-            'reference' => '8328015d8ac18ba48a2c2e7bef32c0203c1a513a',
+            'reference' => '5f680b7ba11b11d7bddff2deaf382e67ee182d51',
             'type' => 'project',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
