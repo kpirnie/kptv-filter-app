@@ -151,11 +151,12 @@ if (
             // log the error then throw a json response
             \KPT\Logger::error("Router error: " . $e->getMessage());
             header('Content-Type: application/json');
-            http_response_code($e->getCode() >= 400 ? $e->getCode() : 500);
+            $status = filter_var($e->getCode(), FILTER_VALIDATE_INT, ['options' => ['min_range' => 400, 'max_range' => 599]]) ?: 500;
+            http_response_code($status);
             echo json_encode([
                 'status' => 'error',
-                'message' => $e->getMessage(),
-                'code' => $e->getCode()
+                'message' => $status < 500 ? 'Request could not be completed.' : 'Internal server error.',
+                'code' => $status
             ]);
         }
     }
