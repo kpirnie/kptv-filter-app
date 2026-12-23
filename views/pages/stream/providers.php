@@ -19,14 +19,20 @@ $userForExport = KPTV::getExportToken($userId);
 // Configure database via constructor
 $dbconf = (array) KPTV::get_setting('database');
 
-// fire up the datatables class
-$dt = new \KPT\DataTables($dbconf);
+// use the provider cleanup callback in place of the generic bulk delete
+$dt = new class ($dbconf) extends \KPT\DataTables {
+    public function getBulkActions(): array
+    {
+        $actions = parent::getBulkActions();
+        unset($actions['actions']['delete']);
+        return $actions;
+    }
+};
 
-// setup the form fields
-$formFieldsConfig = KPTV::view_configs('providers', userId: $userId)->form;
-
-// setup the row actions - extract from view_configs
-$rowActionsConfig = KPTV::view_configs('providers', userForExport: $userForExport)->row;
+// setup the provider forms and actions
+$viewConfig = KPTV::view_configs('providers', userId: $userId, userForExport: $userForExport);
+$formFieldsConfig = $viewConfig->form;
+$rowActionsConfig = $viewConfig->row;
 
 // configure the datatable
 $dt->table('kptv_stream_providers p')
@@ -51,7 +57,7 @@ $dt->table('kptv_stream_providers p')
         'p.sp_cnx_limit' => 'Connections',
         'p.sp_expires' => 'Expires',
     ])
-    ->join('LEFT', 'kptv_streams s', 'p.id = s.p_id')
+    ->join('LEFT', 'kptv_streams s', 'p.id = s.p_id AND p.u_id = s.u_id')
     ->groupBy('p.id')
     ->calculatedColumnRaw('stream_count', 'Streams', 'COUNT(s.id)')
     ->columnClasses([
@@ -66,7 +72,7 @@ $dt->table('kptv_stream_providers p')
     ->inlineEditable(['p.sp_priority', 'p.sp_name', 'p.sp_cnx_limit', 'p.sp_should_filter'])
     ->perPage(25)
     ->pageSizeOptions([25, 50, 100, 250], true) // true includes "ALL" option
-    ->bulkActions(true)
+    ->bulkActions(true, $viewConfig->bulk)
     ->addForm('Add a Provider', $formFieldsConfig, class: 'uk-grid-small uk-grid')
     ->editForm('Update a Provider', $formFieldsConfig, class: 'uk-grid-small uk-grid')
     ->actionGroups(array_merge($rowActionsConfig, [['edit']]))

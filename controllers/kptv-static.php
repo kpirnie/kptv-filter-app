@@ -214,7 +214,17 @@ if (! class_exists('KPTV_Static')) {
                     ]
                 ],
                 'providers' => [
-                    'bulk' => [],
+                    'bulk' => [
+                        'deleteproviders' => [
+                            'label' => 'Delete Selected',
+                            'icon' => 'trash',
+                            'class' => 'uk-button-danger',
+                            'confirm' => 'Are you sure you want to delete the selected providers and their streams?',
+                            'callback' => function ($selectedIds, $db) use ($userId) {
+                                return self::removeProviders($db, $userId, $selectedIds);
+                            },
+                        ],
+                    ],
                     'row' => [
                         [
                             'html1' => [
@@ -285,20 +295,8 @@ if (! class_exists('KPTV_Static')) {
                                 'success_message' => 'Provider and all it\'s streams have been deleted.',
                                 'error_message' => 'Failed to delete the provider.',
                                 'confirm' => 'Are you want to remove this provider and all it\'s streams?',
-                                'callback' => function ($rowId, $rowData, $db, $tableName) {
-
-                                    // make sure we have a row ID
-                                    if (empty($rowId)) return false;
-
-                                    // Delete all streams for the provider first
-                                    $db->query("DELETE FROM `kptv_streams` WHERE `p_id` = ?")
-                                        ->bind($rowId)
-                                        ->execute();
-                                    $tableName = KPTV::validateTableName($tableName);
-                                    // now delete the provider
-                                    return $db->query("DELETE FROM {$tableName} WHERE id = ?")
-                                        ->bind($rowId)
-                                        ->execute() !== false;
+                                'callback' => function ($rowId, $rowData, $db) use ($userId) {
+                                    return self::removeProviders($db, $userId, [$rowId]);
                                 },
                             ],
                         ],
@@ -1397,6 +1395,55 @@ if (! class_exists('KPTV_Static')) {
                 $db->rollback();
                 return false;
             }
+        }
+
+        /**
+         * Delete owned providers and their dependent rows in one transaction.
+         */
+        private static function removeProviders(object $db, int $userId, array $ids): bool
+        {
+            if (!$userId || !$ids || !$db->transaction()) {
+                return false;
+            }
+
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $params = [$userId, ...$ids];
+
+            try {
+                // share the provider row lock used by sync before touching its streams
+                $providers = $db->query("SELECT id FROM `kptv_stream_providers`
+                    WHERE u_id = ? AND id IN ({$placeholders}) ORDER BY id FOR UPDATE")
+                    ->bind($params)
+                    ->many()
+                    ->fetch();
+
+                if (!$providers || count($providers) !== count($ids)) {
+                    $db->rollback();
+                    return false;
+                }
+
+                foreach (['kptv_stream_episodes', 'kptv_stream_missing', 'kptv_stream_temp', 'kptv_streams'] as $table) {
+                    if ($db->query("DELETE FROM `{$table}` WHERE u_id = ? AND p_id IN ({$placeholders})")
+                        ->bind($params)
+                        ->execute() === false
+                    ) {
+                        $db->rollback();
+                        return false;
+                    }
+                }
+
+                if ($db->query("DELETE FROM `kptv_stream_providers` WHERE u_id = ? AND id IN ({$placeholders})")
+                    ->bind($params)
+                    ->execute() !== false && $db->commit()
+                ) {
+                    return true;
+                }
+            } catch (\Exception $e) {
+                // the database handler logs query failures
+            }
+
+            $db->rollback();
+            return false;
         }
 
         /**
