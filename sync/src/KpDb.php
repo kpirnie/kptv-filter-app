@@ -337,6 +337,11 @@ class KpDb
         return 1;
     }
 
+    public function usesAppProcedures(): bool
+    {
+        return $this->driver === 'mysql' && $this->tablePrefix === 'kptv_';
+    }
+
     public function call_proc(string $procedure_name, array $args = [], bool $fetch = false): mixed
     {
         $placeholders = implode(', ', array_fill(0, count($args), '?'));
