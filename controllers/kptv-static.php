@@ -807,7 +807,7 @@ if (! class_exists('KPTV_Static')) {
             }
 
             // redirect
-            \KPT\Http::tryRedirect($_location);
+            \KPT\Http::tryRedirect($_location, \KPT\Http::method() === 'POST' ? 303 : 302);
         }
 
         /** 

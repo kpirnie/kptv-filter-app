@@ -14,6 +14,9 @@
 // define the primary app path if not already defined
 defined('KPTV_PATH') || die('Direct Access is not allowed!');
 
+// this layout contains session-specific navigation and CSRF tokens
+header('Cache-Control: private, no-store');
+
 // get the route we're in
 $current_route = \KPT\Router::getCurrentRoute();
 

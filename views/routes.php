@@ -151,25 +151,19 @@ $get_static_routes = [
     [
         'method' => 'GET',
         'path' => '/',
-        'handler' => 'view:pages/home.php',
-        'should_cache' => true,
-        'cache_length' => \KPT\DateTime::DAY_IN_SECONDS
+        'handler' => 'view:pages/home.php'
     ],
     // Stream FAQ
     [
         'method' => 'GET',
         'path' => '/streams/faq',
-        'handler' => 'view:pages/stream/faq.php',
-        'should_cache' => true,
-        'cache_length' => \KPT\DateTime::DAY_IN_SECONDS
+        'handler' => 'view:pages/stream/faq.php'
     ],
     // Account FAQ
     [
         'method' => 'GET',
         'path' => '/users/faq',
-        'handler' => 'view:pages/users/faq.php',
-        'should_cache' => true,
-        'cache_length' => \KPT\DateTime::DAY_IN_SECONDS
+        'handler' => 'view:pages/users/faq.php'
     ],
 
 ];
@@ -361,9 +355,7 @@ $get_admin_routes = [
     [
         'method' => 'GET',
         'path' => '/terms-of-use',
-        'handler' => 'view:pages/terms.php',
-        'should_cache' => true,
-        'cache_length' => \KPT\DateTime::DAY_IN_SECONDS
+        'handler' => 'view:pages/terms.php'
     ],
 ];
 
