@@ -23,9 +23,9 @@ class SyncEngine
 
     public function syncProvider(array $provider, int $type): int
     {
-        $providerId = $provider['id'];
-        $userId = $provider['u_id'];
-        $shouldFilter = $provider['sp_should_filter'] === 1;
+        $providerId = (int)$provider['id'];
+        $userId = (int)$provider['u_id'];
+        $shouldFilter = (int)$provider['sp_should_filter'] === 1;
 
         echo sprintf("Provider: %s (ID: %d)\n", $provider['sp_name'], $providerId);
 
@@ -221,6 +221,7 @@ class SyncEngine
         $leftover = [];
         $seenPairs = [];
         $incomingUriCounts = [];
+        $unmatchedNameCounts = [];
 
         // Pass 1: reserve exact matches before trying to reconcile changes
         foreach ($tempStreams as $temp) {
@@ -254,25 +255,33 @@ class SyncEngine
             }
 
             $leftover[] = $temp;
+            $nameKey = strtolower($name);
+            $unmatchedNameCounts[$typeKey][$nameKey] = ($unmatchedNameCounts[$typeKey][$nameKey] ?? 0) + 1;
         }
 
-        // Pass 2: keep the existing row when its provider URL changes
+        // Pass 2: only keep an existing row when the name identifies one URL change
         $unmatched = [];
         foreach ($leftover as $temp) {
             $typeKey = (int)$temp['s_type_id'];
             $name = $temp['s_orig_name'];
 
-            foreach ($existingByName[$typeKey][strtolower($name)] ?? [] as $existing) {
-                if (isset($processed[$existing['id']])) {
+            $nameKey = strtolower($name);
+
+            if ($unmatchedNameCounts[$typeKey][$nameKey] === 1) {
+                $candidates = array_values(array_filter(
+                    $existingByName[$typeKey][$nameKey] ?? [],
+                    static fn (array $row): bool => !isset($processed[$row['id']])
+                ));
+
+                if (count($candidates) === 1) {
+                    $existing = $candidates[0];
+                    $uriUpdates[] = [$existing['id'], $temp['s_stream_uri'], $temp['s_extras']];
+                    if ($existing['s_orig_name'] !== $name) {
+                        $nameUpdates[] = [$existing['id'], $name];
+                    }
+                    $processed[$existing['id']] = true;
                     continue;
                 }
-
-                $uriUpdates[] = [$existing['id'], $temp['s_stream_uri'], $temp['s_extras']];
-                if ($existing['s_orig_name'] !== $name) {
-                    $nameUpdates[] = [$existing['id'], $name];
-                }
-                $processed[$existing['id']] = true;
-                continue 2;
             }
 
             $unmatched[] = $temp;
