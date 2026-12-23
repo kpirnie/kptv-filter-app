@@ -330,7 +330,7 @@ $get_stream_routes = [
     [
         'method' => 'GET',
         'path' => '/movie/{username}/{password}/{streamId}',
-        'handler' => 'KPTV_Xtream_API@handleStreamRedirect',
+        'handler' => 'KPTV_Xtream_API@handleMovieRedirect',
         'should_cache' => false,
     ],
     [

@@ -95,52 +95,52 @@ if (! class_exists('KPTV_Xtream_API')) {
         /**
          * Authenticate user from username/password or user parameter
          */
-        private function authenticateUser(): bool
+        private function authenticateUser(?string $routeUsername = null, ?string $routePassword = null): bool
         {
+            $username = $routeUsername ?? $_GET['username'] ?? $_POST['username'] ?? '';
+            $password = $routePassword ?? $_GET['password'] ?? $_POST['password'] ?? '';
+            $userParam = $routePassword === null ? ($_GET['user'] ?? $_POST['user'] ?? '') : '';
+            $providerParam = $routeUsername === null ? ($_GET['provider'] ?? $_POST['provider'] ?? null) : null;
+            $token = $userParam !== '' ? $userParam : $password;
 
-            // Try standard XC format: username & password
-            $username = \KPT\Sanitize::username($_GET['username'] ?? $_POST['username'] ?? '');
-            // password is an encrypted URL-safe base64 token - must preserve -_= chars
-            $password = $_GET['password'] ?? $_POST['password'] ?? '';
-            $password = preg_replace('/[^A-Za-z0-9\-_=]/', '', $password);
+            if (!is_string($token) || !preg_match('/\A[A-Za-z0-9_=-]{1,64}\z/', $token)) {
+                return false;
+            }
 
-            // Also support legacy format: user parameter (encrypted user ID)
-            $userParam = \KPT\Sanitize::username($_GET['user'] ?? $_POST['user'] ?? '');
+            if ($userParam === '' && $providerParam === null && is_string($username) && $username !== '0' && ctype_digit($username)) {
+                $providerParam = $username;
+            }
 
-            // Provider filter from GET param (legacy support)
-            $providerParam = \KPT\Cast::intOrNull($_GET['provider'] ?? $_POST['provider'] ?? null);
+            if ($providerParam !== null) {
+                $providerId = filter_var($providerParam, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+                if ($providerId === false) {
+                    return false;
+                }
+                $this->providerId = $providerId;
+            }
 
-            // Method 1
-            if (!empty($userParam)) {
-                $result = $this->query('SELECT id FROM kptv_users WHERE export_token = ? AND u_active = 1')
-                    ->bind([$userParam])
+            $result = $this->query('SELECT id FROM kptv_users WHERE export_token = ? AND u_active = 1')
+                ->bind([$token])
+                ->single()
+                ->fetch();
+
+            if (!$result) {
+                return false;
+            }
+
+            $this->userId = (int)$result->id;
+            if ($this->providerId > 0) {
+                $provider = $this->query('SELECT id FROM kptv_stream_providers WHERE id = ? AND u_id = ?')
+                    ->bind([$this->providerId, $this->userId])
                     ->single()
                     ->fetch();
-                if ($result) {
-                    $this->userId = (int)$result->id;
-                    if ($providerParam !== null) {
-                        $this->providerId = $providerParam;
-                    }
-                    return $this->validateUserId();
+
+                if (!$provider) {
+                    return false;
                 }
             }
 
-            // Method 2
-            if (!empty($password)) {
-                $result = $this->query('SELECT id FROM kptv_users WHERE export_token = ? AND u_active = 1')
-                    ->bind([$password])
-                    ->single()
-                    ->fetch();
-                if ($result) {
-                    $this->userId = (int)$result->id;
-                    if (!empty($username) && is_numeric($username)) {
-                        $this->providerId = (int)$username;
-                    }
-                    return $this->validateUserId();
-                }
-            }
-
-            return false;
+            return $this->validateUserId();
         }
 
         /**
@@ -239,12 +239,17 @@ if (! class_exists('KPTV_Xtream_API')) {
             $types = is_array($streamType) ? $streamType : [$streamType];
             $in = implode(',', array_fill(0, count($types), '?'));
 
-            $sql = 'SELECT DISTINCT 
+            $sql = 'SELECT DISTINCT
                     s_tvg_group as category_name
-                    FROM kptv_streams 
+                    FROM kptv_streams
                     WHERE u_id = ? AND s_active = 1 AND s_type_id IN (' . $in . ')';
 
             $params = array_merge([$this->userId], $types);
+
+            if ($this->providerId !== null) {
+                $sql .= ' AND p_id = ?';
+                $params[] = $this->providerId;
+            }
 
             $results = $this->query($sql)->bind($params)->fetch();
 
@@ -288,7 +293,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                     b.sp_priority as stream_type,
                     a.s_extras as custom_sid
                     FROM kptv_streams a
-                    LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id
+                    LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id AND b.u_id = a.u_id
                     WHERE a.u_id = ? AND a.s_active = 1 AND a.s_type_id IN (?, ?)';
 
             $params = [$this->userId, self::TYPE_LIVE, self::TYPE_247];
@@ -298,12 +303,14 @@ if (! class_exists('KPTV_Xtream_API')) {
                 $params[] = $this->providerId;
             }
 
-            if ($categoryId !== null) {
+            if ($categoryId !== null && $categoryId !== 0) {
                 $categories = $this->getCategories(self::TYPE_LIVE_ALL);
-                if (isset($categories[$categoryId - 1])) {
-                    $sql .= ' AND a.s_tvg_group = ?';
-                    $params[] = $categories[$categoryId - 1]['category_name'];
+                if (!isset($categories[$categoryId - 1])) {
+                    $this->sendSuccess([]);
+                    return;
                 }
+                $sql .= ' AND COALESCE(NULLIF(a.s_tvg_group, ""), "Uncategorized") = ?';
+                $params[] = $categories[$categoryId - 1]['category_name'];
             }
 
             $sql .= ' ORDER BY b.sp_priority, a.s_name ASC';
@@ -364,7 +371,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                     b.sp_priority as stream_type,
                     a.s_extras as container_extension
                     FROM kptv_streams a
-                    LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id
+                    LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id AND b.u_id = a.u_id
                     WHERE a.u_id = ? AND a.s_active = 1 AND a.s_type_id = ?';
 
             $params = [$this->userId, self::TYPE_VOD];
@@ -374,12 +381,14 @@ if (! class_exists('KPTV_Xtream_API')) {
                 $params[] = $this->providerId;
             }
 
-            if ($categoryId !== null) {
+            if ($categoryId !== null && $categoryId !== 0) {
                 $categories = $this->getCategories(self::TYPE_VOD);
-                if (isset($categories[$categoryId - 1])) {
-                    $sql .= ' AND a.s_tvg_group = ?';
-                    $params[] = $categories[$categoryId - 1]['category_name'];
+                if (!isset($categories[$categoryId - 1])) {
+                    $this->sendSuccess([]);
+                    return;
                 }
+                $sql .= ' AND COALESCE(NULLIF(a.s_tvg_group, ""), "Uncategorized") = ?';
+                $params[] = $categories[$categoryId - 1]['category_name'];
             }
 
             $sql .= ' ORDER BY b.sp_priority, a.s_name ASC';
@@ -444,8 +453,15 @@ if (! class_exists('KPTV_Xtream_API')) {
                     FROM kptv_streams a
                     WHERE a.id = ? AND a.u_id = ? AND a.s_active = 1 AND a.s_type_id = ?';
 
+            $params = [$vodId, $this->userId, self::TYPE_VOD];
+
+            if ($this->providerId !== null) {
+                $sql .= ' AND a.p_id = ?';
+                $params[] = $this->providerId;
+            }
+
             $result = $this->query($sql)
-                ->bind([$vodId, $this->userId, self::TYPE_VOD])
+                ->bind($params)
                 ->single()
                 ->fetch();
 
@@ -498,7 +514,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                     a.s_tvg_group as category_name,
                     b.sp_priority as stream_type
                     FROM kptv_streams a
-                    LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id
+                    LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id AND b.u_id = a.u_id
                     WHERE a.u_id = ? AND a.s_active = 1 AND a.s_type_id = ?';
 
             $params = [$this->userId, self::TYPE_SERIES];
@@ -508,12 +524,14 @@ if (! class_exists('KPTV_Xtream_API')) {
                 $params[] = $this->providerId;
             }
 
-            if ($categoryId !== null) {
+            if ($categoryId !== null && $categoryId !== 0) {
                 $categories = $this->getCategories(self::TYPE_SERIES);
-                if (isset($categories[$categoryId - 1])) {
-                    $sql .= ' AND a.s_tvg_group = ?';
-                    $params[] = $categories[$categoryId - 1]['category_name'];
+                if (!isset($categories[$categoryId - 1])) {
+                    $this->sendSuccess([]);
+                    return;
                 }
+                $sql .= ' AND COALESCE(NULLIF(a.s_tvg_group, ""), "Uncategorized") = ?';
+                $params[] = $categories[$categoryId - 1]['category_name'];
             }
 
             $sql .= ' ORDER BY b.sp_priority, a.s_name ASC';
@@ -575,6 +593,7 @@ if (! class_exists('KPTV_Xtream_API')) {
 
             $sql = 'SELECT
                     a.id as stream_id,
+                    a.p_id,
                     a.s_name as name,
                     COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kevp.us/tv/kptv-icon.svg") as cover,
                     a.s_tvg_group as category_name
@@ -615,10 +634,10 @@ if (! class_exists('KPTV_Xtream_API')) {
                     se_custom_sid,
                     se_added
                     FROM kptv_stream_episodes
-                    WHERE s_id = ?
+                    WHERE s_id = ? AND u_id = ? AND p_id = ?
                     ORDER BY se_season ASC, se_episode_num ASC';
 
-            $eps = $this->query($epSql)->bind([$result->stream_id])->fetch();
+            $eps = $this->query($epSql)->bind([$result->stream_id, $this->userId, $result->p_id])->fetch();
 
             $episodes = [];
             $seasons = [];
@@ -760,25 +779,35 @@ if (! class_exists('KPTV_Xtream_API')) {
          */
         public function handleStreamRedirect(string $username, string $password, string $streamId): void
         {
+            $this->redirectStream($username, $password, $streamId, self::TYPE_LIVE_ALL);
+        }
+
+        public function handleMovieRedirect(string $username, string $password, string $streamId): void
+        {
+            $this->redirectStream($username, $password, $streamId, [self::TYPE_VOD]);
+        }
+
+        private function redirectStream(string $username, string $password, string $streamId, array $types): void
+        {
 
             // Strip extension from streamId (e.g., "2000597.ts" -> "2000597")
             $streamId = preg_replace('/\.[a-zA-Z0-9]+$/', '', $streamId);
 
-            // Authenticate - username is provider ID, password is encrypted user
-            $_GET['username'] = $username;
-            $_GET['password'] = $password;
-            $_POST['username'] = $username;
-            $_POST['password'] = $password;
+            if (!ctype_digit($streamId)) {
+                http_response_code(404);
+                die('Stream not found');
+            }
 
-
-            if (!$this->authenticateUser()) {
+            if (!$this->authenticateUser($username, $password)) {
                 http_response_code(401);
                 die('Unauthorized');
             }
 
             // Look up the stream
-            $sql = 'SELECT s_stream_uri FROM kptv_streams WHERE id = ? AND u_id = ? AND s_active = 1';
-            $params = [$streamId, $this->userId];
+            $in = implode(',', array_fill(0, count($types), '?'));
+            $sql = "SELECT s_stream_uri FROM kptv_streams
+                    WHERE id = ? AND u_id = ? AND s_active = 1 AND s_type_id IN ({$in})";
+            $params = [$streamId, $this->userId, ...$types];
 
             if ($this->providerId !== null) {
                 $sql .= ' AND p_id = ?';
@@ -810,13 +839,12 @@ if (! class_exists('KPTV_Xtream_API')) {
             // Strip extension from streamId (e.g., "2000597.mkv" -> "2000597")
             $episodeId = preg_replace('/\.[a-zA-Z0-9]+$/', '', $streamId);
 
-            // Authenticate - username is provider ID, password is encrypted user
-            $_GET['username'] = $username;
-            $_GET['password'] = $password;
-            $_POST['username'] = $username;
-            $_POST['password'] = $password;
+            if (!ctype_digit($episodeId)) {
+                http_response_code(404);
+                die('Episode not found');
+            }
 
-            if (!$this->authenticateUser()) {
+            if (!$this->authenticateUser($username, $password)) {
                 http_response_code(401);
                 die('Unauthorized');
             }
@@ -824,9 +852,9 @@ if (! class_exists('KPTV_Xtream_API')) {
             // Look up the episode
             $sql = 'SELECT a.se_stream_uri
                     FROM kptv_stream_episodes a
-                    INNER JOIN kptv_streams b ON b.id = a.s_id
-                    WHERE a.id = ? AND a.u_id = ? AND b.s_active = 1';
-            $params = [$episodeId, $this->userId];
+                    INNER JOIN kptv_streams b ON b.id = a.s_id AND b.u_id = a.u_id AND b.p_id = a.p_id
+                    WHERE a.id = ? AND a.u_id = ? AND b.s_active = 1 AND b.s_type_id = ?';
+            $params = [$episodeId, $this->userId, self::TYPE_SERIES];
 
             if ($this->providerId !== null) {
                 $sql .= ' AND a.p_id = ?';
@@ -865,10 +893,17 @@ if (! class_exists('KPTV_Xtream_API')) {
             echo '<tv generator-info-name="KPTV Stream Manager" source-info-name="KPTV Stream Manager">';
 
             // loop streams and output basic channel entries so the app has something to map
-            $sql = 'SELECT s_tvg_id, s_name, s_tvg_logo FROM kptv_streams 
-            WHERE u_id = ? AND s_active = 1 AND s_type_id = 0 AND s_tvg_id != ""
-            GROUP BY s_tvg_id';
-            $results = $this->query($sql)->bind([$this->userId])->fetch();
+            $sql = 'SELECT s_tvg_id, s_name, s_tvg_logo FROM kptv_streams
+            WHERE u_id = ? AND s_active = 1 AND s_type_id = 0 AND s_tvg_id != ""';
+            $params = [$this->userId];
+
+            if ($this->providerId !== null) {
+                $sql .= ' AND p_id = ?';
+                $params[] = $this->providerId;
+            }
+
+            $sql .= ' GROUP BY s_tvg_id';
+            $results = $this->query($sql)->bind($params)->fetch();
 
             if ($results) {
                 foreach ($results as $row) {
