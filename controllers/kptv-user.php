@@ -430,12 +430,11 @@ if (! class_exists('KPTV_User')) {
 
                 [$userId, $sessionToken] = $parts;
 
-                if (!$userId || !is_numeric($userId) || empty($sessionToken)) return false;
+                if (!ctype_digit($userId) || !preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $sessionToken)) return false;
 
                 $db   = new self();
-                $user = $db->query('SELECT id, u_name, u_email, u_role, u_fname, u_lname FROM kptv_users WHERE id = ? AND u_active = 1 AND session_token = ?
-                    AND last_login >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ' . self::COOKIE_LIFETIME . ' SECOND)')
-                    ->bind([$userId, $sessionToken])
+                $user = $db->query('CALL GetActiveSessionUser(?, ?, ?)')
+                    ->bind([$userId, $sessionToken, self::COOKIE_LIFETIME])
                     ->single()
                     ->fetch();
 
@@ -926,8 +925,8 @@ if (! class_exists('KPTV_User')) {
                 try {
                     $decrypted = KPTV::decrypt(base64_decode($_COOKIE[self::COOKIE_NAME]));
                     $parts     = explode('|', $decrypted, 2);
-                    if (count($parts) === 2 && is_numeric($parts[0])) {
-                        $this->query('UPDATE kptv_users SET session_token = NULL WHERE id = ? AND session_token = ?')
+                    if (count($parts) === 2 && ctype_digit($parts[0]) && preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $parts[1])) {
+                        $this->query('CALL RevokeUserSession(?, ?)')
                             ->bind([$parts[0], $parts[1]])
                             ->execute();
                     }
