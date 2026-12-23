@@ -170,20 +170,26 @@ class SyncEngine
     {
         $existingStreams = $this->db->get_all(
             table: 'streams',
-            columns: ['id', 's_type_id', 's_orig_name', 's_stream_uri'],
-            where: $scope
+            columns: ['id', 's_type_id', 's_other', 's_orig_name', 's_stream_uri', 's_updated'],
+            where: $scope,
+            order_by: [new OrderByClause('id')]
         );
 
         // Build lookups for exact pairs and for matching existing rows after a provider change
         $existingByName = [];
         $existingByUri = [];
         $existingByPair = [];
+        $crossTypeMatches = [];
         foreach ($existingStreams ?? [] as $s) {
             $typeKey = (int)$s['s_type_id'];
             $nameKey = strtolower($s['s_orig_name']);
             $existingByName[$typeKey][$nameKey][] = $s;
             $existingByUri[$typeKey][$s['s_stream_uri']][] = $s;
-            $existingByPair[$s['s_orig_name']][$s['s_stream_uri']] ??= $s;
+            $name = $s['s_orig_name'];
+            $uri = $s['s_stream_uri'];
+            $existingByPair[$typeKey][$name][$uri] ??= $s;
+            $crossTypeMatches[$name] ??= [];
+            $crossTypeMatches[$name][$uri] = array_key_exists($uri, $crossTypeMatches[$name]) ? null : $s;
         }
         unset($existingStreams);
 
@@ -192,23 +198,41 @@ class SyncEngine
             where: $scope
         );
 
-        //$tempStreams = array_filter($tempStreams, fn($s) => (int)($s['s_type_id'] ?? 0) !== 4);
-
         if (empty($tempStreams)) {
             echo "No streams in temporary table\n";
             return 0;
         }
 
-        // Keep exact matches for streams manually moved to another type
-        $pendingPairs = [];
-        foreach ($tempStreams as $temp) {
+        $seenPairs = [];
+        $incomingPairCounts = [];
+        $incomingUriCounts = [];
+        foreach ($tempStreams as $index => $temp) {
+            $typeKey = (int)$temp['s_type_id'];
             $name = $temp['s_orig_name'];
             $uri = $temp['s_stream_uri'];
-            if (!isset($existingByPair[$name][$uri])) {
+
+            if (isset($seenPairs[$typeKey][$name][$uri])) {
+                unset($tempStreams[$index]);
+                continue;
+            }
+
+            $seenPairs[$typeKey][$name][$uri] = true;
+            $incomingPairCounts[$name][$uri] = ($incomingPairCounts[$name][$uri] ?? 0) + 1;
+            $incomingUriCounts[$typeKey][$uri] = ($incomingUriCounts[$typeKey][$uri] ?? 0) + 1;
+        }
+        unset($seenPairs);
+
+        // Only consider a moved stream when the incoming pair has one type in this batch.
+        $pendingPairs = [];
+        foreach ($tempStreams as $temp) {
+            $typeKey = (int)$temp['s_type_id'];
+            $name = $temp['s_orig_name'];
+            $uri = $temp['s_stream_uri'];
+            if ($incomingPairCounts[$name][$uri] === 1 && !isset($existingByPair[$typeKey][$name][$uri])) {
                 $pendingPairs[$name][$uri] = true;
             }
         }
-        $this->findMovedStreams($otherScope, $pendingPairs, $existingByPair);
+        $this->findMovedStreams($otherScope, $pendingPairs, $crossTypeMatches);
         unset($pendingPairs);
 
         $uriUpdates = [];
@@ -216,32 +240,36 @@ class SyncEngine
         $typeUpdates = [];
         $inserts = [];
         $unchanged = 0;
-        $processed = []; // Track processed stream IDs to avoid double-processing
+        $ambiguous = 0;
+        $processed = [];
 
         $leftover = [];
-        $seenPairs = [];
-        $incomingUriCounts = [];
         $unmatchedNameCounts = [];
 
-        // Pass 1: reserve exact matches before trying to reconcile changes
+        // Pass 1: reserve exact matches before trying to reconcile changes.
         foreach ($tempStreams as $temp) {
             $typeKey = (int)$temp['s_type_id'];
             $name = $temp['s_orig_name'];
             $uri = $temp['s_stream_uri'];
 
-            if (isset($seenPairs[$name][$uri])) {
-                continue;
+            $existing = $existingByPair[$typeKey][$name][$uri] ?? null;
+            if ($existing === null && $incomingPairCounts[$name][$uri] === 1) {
+                $matches = $crossTypeMatches[$name] ?? [];
+                if (array_key_exists($uri, $matches) && $matches[$uri] === null) {
+                    $ambiguous++;
+                    continue;
+                }
+                $existing = $matches[$uri] ?? null;
             }
-            $seenPairs[$name][$uri] = true;
-            $incomingUriCounts[$typeKey][$uri] = ($incomingUriCounts[$typeKey][$uri] ?? 0) + 1;
 
-            $existing = $existingByPair[$name][$uri] ?? null;
             if ($existing !== null) {
                 $processed[$existing['id']] = true;
 
                 // reclassify existing live rows discovered by the new group check
                 if (
-                    (int)($existing['s_type_id'] ?? -1) === 0
+                    (int)$existing['s_type_id'] === 0
+                    && (int)$existing['s_other'] === 0
+                    && $existing['s_updated'] === null
                     && $typeKey === 5
                     && !str_contains($name, '24/7')
                     && str_contains($temp['s_group'] ?? '', '24/7')
@@ -257,6 +285,12 @@ class SyncEngine
             $leftover[] = $temp;
             $nameKey = strtolower($name);
             $unmatchedNameCounts[$typeKey][$nameKey] = ($unmatchedNameCounts[$typeKey][$nameKey] ?? 0) + 1;
+        }
+
+        unset($tempStreams, $crossTypeMatches, $existingByPair, $incomingPairCounts);
+
+        if ($ambiguous > 0) {
+            echo sprintf("Skipped %s ambiguous cross-type matches\n", number_format($ambiguous));
         }
 
         // Pass 2: only keep an existing row when the name identifies one URL change
@@ -357,6 +391,8 @@ class SyncEngine
             foreach ($typeUpdates as $streamId) {
                 $changed = $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_type_id' => 5], [
                     new WhereClause('s_type_id', 0, ComparisonOperator::EQ),
+                    new WhereClause('s_other', 0, ComparisonOperator::EQ),
+                    new WhereClause('s_updated', null, ComparisonOperator::IS_NULL),
                 ]);
                 if ($changed) {
                     $updatedIds[$streamId] = true;
@@ -403,14 +439,14 @@ class SyncEngine
         return count($updatedIds) + count($inserts);
     }
 
-    private function findMovedStreams(array $scope, array &$pendingPairs, array &$existingByPair): void
+    private function findMovedStreams(array $scope, array $pendingPairs, array &$crossTypeMatches): void
     {
         $lastId = 0;
         $chunkSize = 1000;
         while ($pendingPairs) {
             $rows = $this->db->get_all(
                 table: 'streams',
-                columns: ['id', 's_orig_name', 's_stream_uri'],
+                columns: ['id', 's_type_id', 's_other', 's_orig_name', 's_stream_uri', 's_updated'],
                 where: [...$scope, new WhereClause('id', $lastId, ComparisonOperator::GT)],
                 order_by: [new OrderByClause('id')],
                 limit: $chunkSize
@@ -421,11 +457,8 @@ class SyncEngine
                 $name = $row['s_orig_name'];
                 $uri = $row['s_stream_uri'];
                 if (isset($pendingPairs[$name][$uri])) {
-                    $existingByPair[$name][$uri] = $row;
-                    unset($pendingPairs[$name][$uri]);
-                    if (empty($pendingPairs[$name])) {
-                        unset($pendingPairs[$name]);
-                    }
+                    $crossTypeMatches[$name] ??= [];
+                    $crossTypeMatches[$name][$uri] = array_key_exists($uri, $crossTypeMatches[$name]) ? null : $row;
                 }
             }
 
