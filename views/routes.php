@@ -454,14 +454,16 @@ $post_stream_routes = [
     [
         'method' => 'POST',
         'path' => '/streams/{which}',
-        'middleware' => ['auth_required', 'api_rate_limit', 'csrf_protection'],
+        'middleware' => ['auth_required', 'api_rate_limit',],
+        // 'middleware' => ['auth_required', 'api_rate_limit', 'csrf_protection'],
         'handler' => 'view:pages/stream/streams.php',
         'data' => ['currentRoute' => true]
     ],
     [
         'method' => 'POST',
         'path' => '/streams/{which}/{type}',
-        'middleware' => ['auth_required', 'api_rate_limit', 'csrf_protection'],
+        'middleware' => ['auth_required', 'api_rate_limit',],
+        // 'middleware' => ['auth_required', 'api_rate_limit', 'csrf_protection'],
         'handler' => 'view:pages/stream/streams.php',
         //'handler' => 'KPTV_Streams@handleFormSubmission', // Class@Method
         'data' => ['currentRoute' => true]

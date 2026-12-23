@@ -142,7 +142,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     a.`s_type_id` AS StreamType
                     FROM `kptv_streams` a
                     LEFT OUTER JOIN `kptv_stream_providers` b ON b.`id` = a.`p_id`
-                    WHERE ( a.`p_id` = ? AND `a`.`u_id` = ? ) AND ( a.`s_active` = 1 AND %s )
+                    WHERE ( a.`p_id` = ? AND `a`.`u_id` = ? ) AND ( ( a.`s_active` = 1 AND a.s_other = 0 ) AND %s )
                     GROUP BY a.`s_stream_uri`
                     ORDER BY TvgType, a.`s_name` ASC;';
 
@@ -202,7 +202,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     a.`s_type_id` AS StreamType
                     FROM `kptv_streams` a
                     LEFT OUTER JOIN `kptv_stream_providers` b ON b.`id` = a.`p_id`
-                    WHERE a.`u_id` = ? AND ( a.`s_active` = 1 AND %s )
+                    WHERE a.`u_id` = ? AND ( ( a.`s_active` = 1 AND a.s_other = 0 ) AND %s )
                     GROUP BY a.`s_stream_uri`
                     ORDER BY TvgType, a.`s_name` ASC;';
 
@@ -253,7 +253,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     FROM `kptv_stream_episodes` a
                     INNER JOIN `kptv_streams` b ON b.`id` = a.`s_id`
                     LEFT OUTER JOIN `kptv_stream_providers` c ON c.`id` = a.`p_id`
-                    WHERE a.`u_id` = ? AND ( b.`s_active` = 1 AND b.`s_type_id` = 10 )
+                    WHERE a.`u_id` = ? AND ( ( b.`s_active` = 1 AND b.`s_other` = 0 ) AND b.`s_type_id` = 10 )
                     GROUP BY a.`se_stream_uri`
                     ORDER BY TvgType, b.`s_name`, a.`se_season`, a.`se_episode_num` ASC;';
 
@@ -294,7 +294,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     FROM `kptv_stream_episodes` a
                     INNER JOIN `kptv_streams` b ON b.`id` = a.`s_id`
                     LEFT OUTER JOIN `kptv_stream_providers` c ON c.`id` = a.`p_id`
-                    WHERE ( a.`p_id` = ? AND a.`u_id` = ? ) AND ( b.`s_active` = 1 AND b.`s_type_id` = 10 )
+                    WHERE ( a.`p_id` = ? AND a.`u_id` = ? ) AND ( ( b.`s_active` = 1 AND b.`s_other` = 0 ) AND b.`s_type_id` = 10 )
                     GROUP BY a.`se_stream_uri`
                     ORDER BY TvgType, b.`s_name`, a.`se_season`, a.`se_episode_num` ASC;';
 
@@ -428,3 +428,4 @@ if (! class_exists('KPTV_Stream_Playlists')) {
         }
     }
 }
+
