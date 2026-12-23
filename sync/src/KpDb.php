@@ -339,30 +339,21 @@ class KpDb
 
     public function call_proc(string $procedure_name, array $args = [], bool $fetch = false): mixed
     {
-        try {
-            $placeholders = implode(', ', array_fill(0, count($args), '?'));
-            $query = "CALL {$procedure_name}({$placeholders})";
-
-            $this->db->query($query);
-            if (!empty($args)) {
-                $this->db->bind($args);
-            }
-
-            if (!$fetch) {
-                if ($this->db->execute() === false) {
-                    throw new \RuntimeException('Could not execute database statement');
-                }
-                return 0;
-            }
-
-            $results = $this->db->asArray()->many()->fetch();
-            return empty($results) ? null : $results;
-        } catch (\Exception $e) {
-            if (!$fetch) {
-                return 0;
-            }
-            return null;
+        $placeholders = implode(', ', array_fill(0, count($args), '?'));
+        $statement = $this->db->query("CALL {$procedure_name}({$placeholders})");
+        if ($args) {
+            $statement->bind($args);
         }
+
+        if ($fetch) {
+            return $statement->asArray()->many()->fetch() ?: null;
+        }
+
+        if ($statement->execute() === false) {
+            throw new \RuntimeException('Could not execute database procedure');
+        }
+
+        return 0;
     }
 
     public function execute_raw(string $query, array $params = [], bool $fetch = false): mixed

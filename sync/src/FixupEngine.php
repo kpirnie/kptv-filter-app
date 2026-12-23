@@ -41,31 +41,32 @@ class FixupEngine
 
     public function fixupProvider(array $provider): int
     {
-        $userId = $provider['u_id'];
+        $scope = [new WhereClause('u_id', $provider['u_id'], ComparisonOperator::EQ)];
+        if (isset($provider['id'])) {
+            $scope[] = new WhereClause('p_id', $provider['id'], ComparisonOperator::EQ);
+        }
 
         $total = 0;
 
         if ($this->shouldFixupField('s_name')) {
-            $total += $this->fixupNames($userId) ?? 0;
+            $total += $this->fixupNames($scope) ?? 0;
         }
 
         if ($this->shouldFixupField('s_channel')) {
-            $total += $this->fixupChannels($userId) ?? 0;
+            $total += $this->fixupChannels($scope) ?? 0;
         }
 
-        $total += $this->fixupMetadata($userId) ?? 0;
+        $total += $this->fixupMetadata($scope) ?? 0;
 
         return $total;
     }
 
-    private function fixupNames(int $userId): int
+    private function fixupNames(array $scope): int
     {
         $streams = $this->db->get_all(
             table: 'streams',
             columns: ['id', 's_orig_name', 's_name', 's_type_id', 's_updated'],
-            where: [
-                new WhereClause('u_id', $userId, ComparisonOperator::EQ)
-            ],
+            where: $scope,
             order_by: [
                 new OrderByClause('s_updated', 'DESC'),
                 new OrderByClause('id', 'DESC')
@@ -104,17 +105,15 @@ class FixupEngine
             }
         }
 
-        return $this->chunkedUpdate($updates, 's_name');
+        return $this->chunkedUpdate($updates, 's_name', $scope);
     }
 
-    private function fixupChannels(int $userId): int
+    private function fixupChannels(array $scope): int
     {
         $streams = $this->db->get_all(
             table: 'streams',
             columns: ['id', 's_name', 's_channel', 's_updated'],
-            where: [
-                new WhereClause('u_id', $userId, ComparisonOperator::EQ)
-            ],
+            where: $scope,
             order_by: [
                 new OrderByClause('s_updated', 'DESC'),
                 new OrderByClause('id', 'DESC')
@@ -155,10 +154,10 @@ class FixupEngine
             }
         }
 
-        return $this->chunkedUpdate($updates, 's_channel');
+        return $this->chunkedUpdate($updates, 's_channel', $scope);
     }
 
-    private function fixupMetadata(int $userId): int
+    private function fixupMetadata(array $scope): int
     {
         $shouldFixLogo = $this->shouldFixupField('s_tvg_logo');
         $shouldFixTvgId = $this->shouldFixupField('s_tvg_id');
@@ -182,9 +181,7 @@ class FixupEngine
         $streams = $this->db->get_all(
             table: 'streams',
             columns: $columns,
-            where: [
-                new WhereClause('u_id', $userId, ComparisonOperator::EQ)
-            ],
+            where: $scope,
             order_by: [
                 new OrderByClause('s_updated', 'DESC'),
                 new OrderByClause('id', 'DESC')
@@ -270,18 +267,18 @@ class FixupEngine
 
         $fixed = 0;
         if ($shouldFixLogo) {
-            $fixed += $this->chunkedUpdate($logoUpdates, 's_tvg_logo');
+            $fixed += $this->chunkedUpdate($logoUpdates, 's_tvg_logo', $scope);
         }
         if ($shouldFixTvgId) {
-            $fixed += $this->chunkedUpdate($tvgUpdates, 's_tvg_id');
+            $fixed += $this->chunkedUpdate($tvgUpdates, 's_tvg_id', $scope);
         }
         if ($shouldFixGuide) {
-            $fixed += $this->chunkedUpdate($guideUpdates, 's_guide');
+            $fixed += $this->chunkedUpdate($guideUpdates, 's_guide', $scope);
         }
         return $fixed;
     }
 
-    private function chunkedUpdate(array $updates, string $field): int
+    private function chunkedUpdate(array $updates, string $field, array $scope): int
     {
         if (empty($updates)) {
             return 0;
@@ -292,14 +289,13 @@ class FixupEngine
 
         foreach ($chunks as $chunk) {
             foreach ($chunk as [$streamId, $value]) {
-                $this->db->update(
+                $total += $this->db->update(
                     table: 'streams',
-                    where: [new WhereClause('id', $streamId, ComparisonOperator::EQ)],
+                    where: [...$scope, new WhereClause('id', $streamId, ComparisonOperator::EQ)],
                     data: [$field => $value, 's_updated' => date('Y-m-d H:i:s')]
                 );
             }
 
-            $total += count($chunk);
         }
 
         return $total;

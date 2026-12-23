@@ -40,7 +40,7 @@ class IptvSyncApp
     private EpisodeSync $episodeSync;
     private GroupBackfill $groupBackfill;
 
-    public function __construct(array $ignoreFields = [], bool $debug = false, bool $checkAll = false, bool $force = false)
+    public function __construct(array $ignoreFields = [], bool $checkAll = false, bool $force = false)
     {
         // Get database configuration from main app config file directly
         // to avoid any caching issues
@@ -164,13 +164,13 @@ class IptvSyncApp
         return $totalErrors > 0 ? 1 : 0;
     }
 
-    public function runRegroup(?int $userId = null, ?int $providerId = null, bool $skipVod = false): void
+    public function runRegroup(?int $userId = null, ?int $providerId = null, bool $skipVod = false): int
     {
         $providers = $this->providerManager->getProviders($userId, $providerId);
 
         if (empty($providers)) {
             echo "No providers found\n";
-            return;
+            return 0;
         }
 
         $totalUpdated = 0;
@@ -195,18 +195,21 @@ class IptvSyncApp
         echo "Groups updated: {$totalUpdated}\n";
         echo "Errors: {$totalErrors}\n";
         echo str_repeat('=', 60) . "\n\n";
+        return $totalErrors > 0 ? 1 : 0;
     }
 
-    public function runTestMissing(?int $userId = null, ?int $providerId = null): void
+    public function runTestMissing(?int $userId = null, ?int $providerId = null): int
     {
         $providers = $this->providerManager->getProviders($userId, $providerId);
 
         if (empty($providers)) {
             echo "No providers found\n";
-            return;
+            return 0;
         }
 
         $totalMissing = 0;
+
+        $totalErrors = 0;
 
         foreach ($providers as $provider) {
             try {
@@ -215,6 +218,7 @@ class IptvSyncApp
                 $totalMissing += count($missing);
                 echo sprintf("Found %s missing streams\n", number_format(count($missing)));
             } catch (\Exception $e) {
+                $totalErrors++;
                 echo "Error checking provider {$provider['id']}: {$e->getMessage()}\n";
             }
 
@@ -226,16 +230,18 @@ class IptvSyncApp
         echo str_repeat('=', 60) . "\n";
         echo "Providers checked: " . count($providers) . "\n";
         echo "Missing streams: {$totalMissing}\n";
+        echo "Errors: {$totalErrors}\n";
         echo str_repeat('=', 60) . "\n\n";
+        return $totalErrors > 0 ? 1 : 0;
     }
 
-    public function runFixup(?int $userId = null, ?int $providerId = null): void
+    public function runFixup(?int $userId = null, ?int $providerId = null): int
     {
         $providers = $this->providerManager->getProviders($userId, $providerId);
 
         if (empty($providers)) {
             echo "No providers found\n";
-            return;
+            return 0;
         }
 
         // Get unique user IDs from providers
@@ -243,13 +249,15 @@ class IptvSyncApp
 
         $totalFixed = 0;
 
+        $totalErrors = 0;
+
         foreach ($userIds as $uid) {
             try {
                 echo "Fixing up streams for user {$uid}\n";
-                // Pass a dummy provider array with just u_id
-                $count = $this->fixupEngine->fixupProvider(['u_id' => $uid]);
+                $count = $this->fixupEngine->fixupProvider(['u_id' => $uid, 'id' => $providerId]);
                 $totalFixed += $count;
             } catch (\Exception $e) {
+                $totalErrors++;
                 echo "Error fixing user {$uid}: {$e->getMessage()}\n";
             }
 
@@ -261,26 +269,20 @@ class IptvSyncApp
         echo str_repeat('=', 60) . "\n";
         echo "Users processed: " . count($userIds) . "\n";
         echo "Records fixed: {$totalFixed}\n";
+        echo "Errors: {$totalErrors}\n";
         echo str_repeat('=', 60) . "\n\n";
+        return $totalErrors > 0 ? 1 : 0;
     }
 
 
-    public function runCleanup(): void
+    public function runCleanup(): int
     {
-        echo "Running cleanup...\n";
-        echo "  - Removing orphaned streams (provider no longer exists)\n";
-        echo "  - Removing duplicate streams (keeping highest ID per URI)\n";
-        echo "  - Clearing temporary table\n";
-        echo "  - Removing orphaned episodes (series no longer exists)\n";
-
-        try {
-            $this->db->call_proc('CleanupStreams', fetch: false);
-            echo str_repeat('=', 60) . "\n";
-            echo "CLEANUP COMPLETE\n";
-            echo str_repeat('=', 60) . "\n\n";
-        } catch (\Exception $e) {
-            echo "Error running cleanup: {$e->getMessage()}\n";
-        }
+        echo "Running the global CleanupStreams procedure...\n";
+        $this->db->call_proc('CleanupStreams', fetch: false);
+        echo str_repeat('=', 60) . "\n";
+        echo "CLEANUP COMPLETE\n";
+        echo str_repeat('=', 60) . "\n\n";
+        return 0;
     }
 }
 
@@ -296,17 +298,17 @@ Actions:
   sync          Sync streams from providers (updates only s_orig_name and s_stream_uri)
   testmissing   Check for missing streams
   fixup         Run metadata fixup (propagates metadata across matching streams)
-  cleanup       Remove orphaned streams, duplicates, and clear temp table
+  cleanup       Run the global CleanupStreams procedure
   episodes      Fetch season/episode data for active series (Xtreme Codes only)
   regroup       Backfill s_tvg_group on existing streams from the provider
 
 Options:
   --user-id <id>        Filter by user ID
   --provider-id <id>    Filter by provider ID
-  --debug               Enable debug logging
+  --debug               Include a stack trace for fatal errors
   --check-all           Check all streams including inactive (testmissing only)
   --ignore <fields>     Fields to ignore during fixup (comma-separated)
-                        Available: tvg_id, logo, tvg_group, name, channel
+                        Available: tvg_id, logo, guide, name, channel
   --force               Refresh all episode data, ignoring last_modified (episodes only)
   --sync-ls             Sync Live (including 24/7) and Series, the default
   --live-only           Sync Live and 24/7 only
@@ -385,10 +387,21 @@ try {
         exit(1);
     }
 
-    $debug = isset($options['debug']);
     $checkAll = isset($options['check-all']);
-    $userId = isset($options['user-id']) ? (int) $options['user-id'] : null;
-    $providerId = isset($options['provider-id']) ? (int) $options['provider-id'] : null;
+    foreach (['user-id', 'provider-id'] as $flag) {
+        if (isset($options[$flag])) {
+            $id = filter_var($options[$flag], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($id === false) {
+                throw new \InvalidArgumentException("--{$flag} requires a positive integer");
+            }
+            $options[$flag] = $id;
+        }
+    }
+    $userId = $options['user-id'] ?? null;
+    $providerId = $options['provider-id'] ?? null;
+    if ($action === 'cleanup' && ($userId !== null || $providerId !== null)) {
+        throw new \InvalidArgumentException('cleanup is global and does not accept user or provider filters');
+    }
     $force = isset($options['force']);
     $selectedModes = array_keys($options['sync-modes'] ?? []);
     if (count($selectedModes) > 1 || ($selectedModes && $action !== 'sync')) {
@@ -406,7 +419,7 @@ try {
     $ignoreFields = [];
     if (isset($options['ignore'])) {
         $ignoreFields = array_map('trim', explode(',', $options['ignore']));
-        $validIgnoreFields = ['tvg_id', 'logo', 'tvg_group', 'name', 'channel'];
+        $validIgnoreFields = ['tvg_id', 'logo', 'tvg_group', 'guide', 'name', 'channel'];
         $invalidFields = array_diff($ignoreFields, $validIgnoreFields);
         if (!empty($invalidFields)) {
             echo "Error: Invalid ignore fields: " . implode(', ', $invalidFields) . "\n";
@@ -434,25 +447,16 @@ try {
         echo "Note: --force only applies to episodes action\n";
     }
 
-    if ($force && $action !== 'episodes') {
-        echo "Note: --force only applies to episodes action\n";
-    }
-
-    $app = new IptvSyncApp($ignoreFields, $debug, $checkAll, $force);
-    if ($action === 'sync') {
-        exit($app->runSync($userId, $providerId, $batches));
-    }
-    if ($action === 'episodes') {
-        exit($app->runEpisodes($userId, $providerId));
-    }
-
-    match ($action) {
+    $app = new IptvSyncApp($ignoreFields, $checkAll, $force);
+    exit(match ($action) {
+        'sync' => $app->runSync($userId, $providerId, $batches),
+        'episodes' => $app->runEpisodes($userId, $providerId),
         'testmissing' => $app->runTestMissing($userId, $providerId),
         'fixup' => $app->runFixup($userId, $providerId),
         'cleanup' => $app->runCleanup(),
         'regroup' => $app->runRegroup($userId, $providerId, $skipVod),
-    };
-} catch (\Exception $e) {
+    });
+} catch (\Throwable $e) {
     echo "Fatal error: {$e->getMessage()}\n";
     if (isset($options['debug']) && $options['debug']) {
         echo $e->getTraceAsString() . "\n";
