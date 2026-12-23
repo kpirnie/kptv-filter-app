@@ -194,6 +194,14 @@ $get_user_routes = [
         'handler' => 'view:pages/users/forgot.php'
     ],
 
+    // Password reset confirmation form
+    [
+        'method' => 'GET',
+        'path' => '/users/reset',
+        'handler' => 'view:pages/users/reset.php',
+        'should_cache' => false,
+    ],
+
     // Change password page
     [
         'method' => 'GET',
@@ -404,6 +412,14 @@ $post_user_routes = [
         'path' => '/users/forgot',
         'middleware' => ['guest_only', 'auth_rate_limit', 'csrf_protection'],
         'handler' => 'KPTV_User@forgot' // Class@Method
+    ],
+
+    // Password reset confirmation
+    [
+        'method' => 'POST',
+        'path' => '/users/reset',
+        'middleware' => ['auth_rate_limit', 'csrf_protection'],
+        'handler' => 'KPTV_User@resetPassword',
     ],
 
     [

@@ -1033,11 +1033,13 @@ if (! class_exists('KPTV_Static')) {
          * @param array $_to Who is the email going to: email, name?
          * @param string $_subj What is the emails subject
          * @param string $_msg What is the emails message
+         * @param bool $allowDebug Whether SMTP debugging is allowed for this message
+         * @param string|null $plainText An optional plain-text version of the message
          * 
          * @return bool Returns success or not
          * 
          */
-        public static function send_email(array $_to, string $_subj, string $_msg): bool
+        public static function send_email(array $_to, string $_subj, string $_msg, bool $allowDebug = true, ?string $plainText = null): bool
         {
 
             //Create a new PHPMailer instance
@@ -1047,7 +1049,7 @@ if (! class_exists('KPTV_Static')) {
             $mail->isSMTP();
 
             // if we want to debug
-            if (filter_var(self::get_setting('smtp')->debug, FILTER_VALIDATE_BOOLEAN)) {
+            if ($allowDebug && filter_var(self::get_setting('smtp')->debug, FILTER_VALIDATE_BOOLEAN)) {
 
                 // set it to client and server debug
                 $mail->SMTPDebug = \PHPMailer\PHPMailer\SMTP::DEBUG_SERVER;
@@ -1086,13 +1088,17 @@ if (! class_exists('KPTV_Static')) {
             $mail->addAddress($_to[0], $_to[1]);
 
             // set if the email s)hould be HTML or not
-            $mail->isHTML(filter_var(self::get_setting('smtp')->forcehtml, FILTER_VALIDATE_BOOLEAN));
+            $isHtml = filter_var(self::get_setting('smtp')->forcehtml, FILTER_VALIDATE_BOOLEAN);
+            $mail->isHTML($isHtml);
 
             //Set the subject line
             $mail->Subject = $_subj;
 
             // set the mail body
-            $mail->Body = $_msg;
+            $mail->Body = $isHtml ? $_msg : ($plainText ?? $_msg);
+            if ($isHtml && $plainText !== null) {
+                $mail->AltBody = $plainText;
+            }
 
             //send the message, check for errors
             if (! $mail->send()) {

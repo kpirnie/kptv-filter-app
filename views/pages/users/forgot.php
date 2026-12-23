@@ -33,7 +33,7 @@ if (KPTV_User::is_user_logged_in()) {
                 'info',
                 '<ul class="uk-list uk-list-disc uk-margin-remove-top">
                     <li>All fields are required.</li>
-                    <li>You will be sent a new password by email.  We recommend you login with it as soon as you receive it and change it to something you will remember.</li>
+                    <li>If the details match an active account, we will email a single-use link to set a new password. The link expires in 30 minutes.</li>
                 </ul>
                 '
             ); ?>
@@ -53,7 +53,7 @@ if (KPTV_User::is_user_logged_in()) {
         <div class="uk-margin uk-grid uk-grid-small">
             <div class="uk-width-1-1 recapt">
                 <button class="uk-button uk-button-primary uk-border-rounded contact-button uk-align-right g-recaptcha" data-badge="inline" data-sitekey="<?php echo KPTV::get_setting('recaptcha')->sitekey; ?>" data-callback='onSubmit' data-action='forgot_password'>
-                    Reset Your Password <span uk-icon="sign-in"></span>
+                    Send Reset Link <span uk-icon="sign-in"></span>
                 </button>
             </div>
         </div>

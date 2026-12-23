@@ -318,17 +318,71 @@ if (! class_exists('KPTV_User')) {
             }
 
             try {
-                $this->processPasswordReset($username, $email);
-
-                KPTV::message_with_redirect(
-                    '/',
-                    'success',
-                    'Your password has been reset and emailed to you. Please change your password as soon as you can.'
-                );
-            } catch (Exception $e) {
-                \KPT\Logger::error('Password reset failed', ['message' => $e->getMessage()]);
-                $this->processErrors(["Password reset failed: " . $e->getMessage()]);
+                $this->requestPasswordReset($username, $email);
+            } catch (\Throwable $e) {
+                \KPT\Logger::error('Could not issue a password reset link.');
             }
+
+            KPTV::message_with_redirect(
+                '/users/forgot',
+                'success',
+                'If the details match an active account, check your inbox for a password reset link.'
+            );
+        }
+
+        /**
+         * Set a new password after a valid reset link is submitted.
+         */
+        public function resetPassword(): void
+        {
+            $token = $_POST['reset_token'] ?? '';
+            $password = $_POST['frmNewPassword1'] ?? '';
+            $confirmation = $_POST['frmNewPassword2'] ?? '';
+
+            if (!is_string($token) || !preg_match('/\A[a-f0-9]{64}\z/', $token)) {
+                KPTV::message_with_redirect('/users/forgot', 'danger', 'This reset link is invalid or has expired.');
+                return;
+            }
+
+            $hash = hash('sha256', $token);
+
+            try {
+                $user = $this->query('CALL GetPasswordResetUser(?)')
+                    ->bind([$hash])
+                    ->single()
+                    ->fetch();
+
+                if (!$user) {
+                    KPTV::message_with_redirect('/users/forgot', 'danger', 'This reset link is invalid or has expired.');
+                    return;
+                }
+
+                if (!is_string($password) || !\KPT\Validate::passwordStrength($password)
+                    || !is_string($confirmation) || $confirmation !== $password
+                ) {
+                    KPTV::include_view('pages/users/reset', [
+                        'resetToken' => $token,
+                        'resetError' => 'Enter a strong password and enter it again to confirm.',
+                    ]);
+                    return;
+                }
+
+                $result = $this->query('CALL ConsumePasswordReset(?, ?)')
+                    ->bind([$hash, self::hashPassword($password)])
+                    ->single()
+                    ->fetch();
+
+                if ((int)($result->changed ?? 0) !== 1) {
+                    KPTV::message_with_redirect('/users/forgot', 'danger', 'This reset link is invalid or has expired.');
+                    return;
+                }
+            } catch (\Throwable $e) {
+                \KPT\Logger::error('Could not complete a password reset.');
+                KPTV::message_with_redirect('/users/forgot', 'danger', 'Could not reset your password. Please request a new link.');
+                return;
+            }
+
+            KPTV::message_with_redirect('/users/login', 'success', 'Your password has been reset. Please sign in again.');
         }
 
         /**
@@ -683,28 +737,6 @@ if (! class_exists('KPTV_User')) {
         }
 
         /**
-         * Send password reset email with new temporary password
-         * 
-         * @param string $username User's username
-         * @param string $email User's email address
-         * @param string $newPassword The new temporary password
-         * @return void
-         */
-        private function sendPasswordResetEmail(string $username, string $email, string $newPassword): void
-        {
-            $message = sprintf(
-                "<p>Hey %s, Sorry you forgot your password.</p>
-                <p>Here is a new one to get you back in: <strong>%s</strong></p>
-                <p>Please make sure you change it to something you will remember as soon as you can.</p>
-                <p>Thanks,<br />Kevin</p>",
-                htmlspecialchars($username),
-                htmlspecialchars($newPassword)
-            );
-
-            KPTV::send_email([$email, ''], 'Password Reset', $message);
-        }
-
-        /**
          * Send password change notification email
          * 
          * @param string $email User's email address
@@ -806,29 +838,31 @@ if (! class_exists('KPTV_User')) {
         }
 
         /**
-         * Process password reset for forgotten password
-         * 
-         * @param string $username
-         * @param string $email
-         * @return void
-         * @throws Exception On reset failure
+         * Issue a reset link for an active account.
          */
-        private function processPasswordReset(string $username, string $email): void
+        private function requestPasswordReset(string $username, string $email): void
         {
-            $newPassword = \KPT\Crypto::generatePassword();
+            $token = bin2hex(random_bytes(32));
+            $user = $this->query('CALL IssuePasswordReset(?, ?, ?)')
+                ->bind([$username, $email, hash('sha256', $token)])
+                ->single()
+                ->fetch();
 
-            // Hash password directly - NO ENCRYPTION
-            $passwordHash = password_hash($newPassword, self::HASH_ALGO, self::HASH_OPTIONS);
-
-            $success = $this->query('UPDATE kptv_users SET u_pass = ?, session_token = NULL, login_attempts = 0, locked_until = NULL WHERE u_name = ? AND u_email = ?')
-                ->bind([$passwordHash, $username, $email])
-                ->execute();
-
-            if (!$success) {
-                throw new Exception("Password reset failed for user: $username");
+            if (!$user) {
+                return;
             }
 
-            $this->sendPasswordResetEmail($username, $email, $newPassword);
+            // Keep the token in the URL fragment so it stays out of HTTP request logs.
+            $url = KPTV_URI . 'users/reset#' . $token;
+            $link = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+            $details = 'This link expires in 30 minutes and can be used once. If you did not request it, you can ignore this email.';
+            $message = '<p><a href="' . $link . '">Reset your password</a></p>'
+                . '<p>' . $details . '</p><p>Thanks,<br />Kevin</p>';
+            $plainText = "Reset your password: {$url}\n\n{$details}\n\nThanks,\nKevin";
+
+            if (!KPTV::send_email([$user->u_email, ''], 'Reset Your Password', $message, allowDebug: false, plainText: $plainText)) {
+                \KPT\Logger::error('Could not send a password reset email.');
+            }
         }
 
         /**
@@ -866,7 +900,8 @@ if (! class_exists('KPTV_User')) {
             // Hash password directly - NO ENCRYPTION
             $passwordHash = password_hash($newPassword, self::HASH_ALGO, self::HASH_OPTIONS);
 
-            $success = $this->query('UPDATE kptv_users SET u_pass = ?, session_token = NULL, login_attempts = 0, locked_until = NULL, u_updated = CURRENT_TIMESTAMP WHERE id = ?')
+            $success = $this->query('UPDATE kptv_users SET u_pass = ?, session_token = NULL, password_reset_hash = NULL,
+                    password_reset_expires = NULL, login_attempts = 0, locked_until = NULL, u_updated = CURRENT_TIMESTAMP WHERE id = ?')
                 ->bind([$passwordHash, $userId])
                 ->execute();
 
