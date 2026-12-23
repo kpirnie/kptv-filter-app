@@ -59,6 +59,31 @@ if ($action === 'add_record') {
     $_POST['u_email'] = $email;
 }
 
+// check record IDs before DataTables can apply its fallback value
+$dataTableAction = $_POST['action'] ?? $_GET['action'] ?? '';
+$targetId = null;
+if (in_array($dataTableAction, ['fetch_record', 'edit_record', 'inline_edit', 'delete_record'], true)) {
+    $rawId = $dataTableAction === 'fetch_record' ? ($_GET['id'] ?? $_POST['id'] ?? null) : ($_POST['id'] ?? null);
+    $targetId = filter_var($rawId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+    if ($targetId === false) {
+        http_response_code(400);
+        header('Content-Type: application/json');
+        echo json_encode(['success' => false, 'message' => 'A valid user ID is required.']);
+        exit;
+    }
+}
+
+$selfFields = ['u_role', 'u_active', 'locked_until'];
+$isSelf = $targetId === (int)$userId;
+
+if ($isSelf && $action === 'delete_record') {
+    http_response_code(403);
+    header('Content-Type: application/json');
+    echo json_encode(['success' => false, 'message' => 'You cannot delete your own account.']);
+    exit;
+}
+
 // setup the forms
 $formFieldsConfig = \KPTV::view_configs('users')->form ?? [];
 
@@ -82,19 +107,23 @@ if ($action === 'add_record') {
     $addForm['u_hash'] = ['type' => 'hidden'];
 }
 
-// make the u_active, u_role, locked_until fields read-only/disabled if we're editting our own record
-$editingId = isset($_GET['action']) && $_GET['action'] === 'fetch_record'
-    ? (int)($_GET['id'] ?? 0)
-    : 0;
-$isSelf = $editingId > 0 && $editingId === (int)$userId;
+// the edit whitelist and inline settings enforce the same fields disabled in the UI
 $editForm = $formFieldsConfig;
-if ($isSelf) {
-    foreach (['u_active', 'u_role', 'locked_until'] as $field) {
+$inlineFields = ['u_role', 'u_email'];
+if ($isSelf && $action === 'edit_record') {
+    $editForm = array_diff_key($editForm, array_flip($selfFields));
+}
+if ($isSelf && $action === 'inline_edit') {
+    $inlineFields = ['u_email'];
+}
+
+foreach ($selfFields as $field) {
+    if (!isset($editForm[$field])) {
+        continue;
+    }
+    if ($isSelf) {
         $editForm[$field]['attributes'] = ['disabled' => 'true'];
     }
-}
-// this is so the current user cannot edit their own role & deactviate themselves
-foreach (['u_role', 'u_active', 'locked_until'] as $field) {
     $editForm[$field]['allow_on'] = [
         'field'    => 'id',
         'value'    => (int)$userId,
@@ -121,7 +150,7 @@ $dt->table('kptv_users')
         'id' => 'hide-col',
     ])
     ->sortable(['u_role', 'u_active', 'u_name', 'u_email'])
-    ->inlineEditable(['u_role', 'u_email',])
+    ->inlineEditable($inlineFields)
     ->defaultSort('u_role', 'ASC')
     ->perPage(25)
     ->pageSizeOptions([25, 50, 100, 250], true)
