@@ -26,6 +26,8 @@ if (! class_exists('KPTV_Stream_Playlists')) {
      */
     class KPTV_Stream_Playlists extends \KPT\Database
     {
+        private const STREAM_TYPES = ['live' => 0, 'series' => 5, 'vod' => 4, 'all' => 50];
+
         private bool $logo = false;
 
         public function __construct()
@@ -37,7 +39,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
         /**
          * Handle user playlist route (user + which)
          * 
-         * @param string $user Encrypted user ID
+         * @param string $user Export token
          * @param string $which Which streams to pull
          * @return void Outputs M3U playlist directly
          */
@@ -45,16 +47,25 @@ if (! class_exists('KPTV_Stream_Playlists')) {
         {
 
             try {
-                // setup the type of stream to pull...
-                $stream_type = ['live' => 0, 'series' => 5, 'vod' => 4, 'episodes' => 10, 'all' => 50];
+                if ($which !== 'episodes' && !isset(self::STREAM_TYPES[$which])) {
+                    $this->outputErrorResponse('Playlist not found', 404);
+                    return;
+                }
 
-                // Get playlist data
-                $records = ($which === 'episodes')
-                    ? $this->getUserEpisodePlaylist($user)
-                    : $this->getUserPlaylist($user, $stream_type[$which]);
+                $userId = $this->findExportUserId($user);
+                if ($userId === null) {
+                    $this->outputErrorResponse('Invalid export token', 401);
+                    return;
+                }
 
-                // Generate and output M3U
-                $this->outputM3UPlaylist($records, $which, $user);
+                $records = $which === 'episodes' ? $this->getUserEpisodePlaylist($userId) : $this->getUserPlaylist($userId, self::STREAM_TYPES[$which]);
+
+                if ($which === 'all') {
+                    $episodes = $this->getUserEpisodePlaylist($userId);
+                    $records = [...($records ?: []), ...($episodes ?: [])];
+                }
+
+                $this->outputM3UPlaylist($records, $which);
             } catch (\Throwable $e) {
                 \KPT\Logger::error("User playlist generation failed", [
                     'which' => $which,
@@ -68,8 +79,8 @@ if (! class_exists('KPTV_Stream_Playlists')) {
         /**
          * Handle provider playlist route (user + provider + which)
          * 
-         * @param string $user Encrypted user ID
-         * @param string $provider Encrypted provider ID
+         * @param string $user Export token
+         * @param int $provider Provider ID
          * @param string $which Which streams to pull
          * @return void Outputs M3U playlist directly
          */
@@ -77,16 +88,35 @@ if (! class_exists('KPTV_Stream_Playlists')) {
         {
 
             try {
-                // setup the type of stream to pull...
-                $stream_type = ['live' => 0, 'series' => 5, 'vod' => 4, 'episodes' => 10, 'all' => 50];
+                if ($which !== 'episodes' && !isset(self::STREAM_TYPES[$which])) {
+                    $this->outputErrorResponse('Playlist not found', 404);
+                    return;
+                }
 
-                // Get playlist data
-                $records = ($which === 'episodes')
-                    ? $this->getProviderEpisodePlaylist($user, $provider)
-                    : $this->getGetProviderPlaylist($user, $provider, $stream_type[$which]);
+                $userId = $this->findExportUserId($user);
+                if ($userId === null) {
+                    $this->outputErrorResponse('Invalid export token', 401);
+                    return;
+                }
 
-                // Generate and output M3U
-                $this->outputM3UPlaylist($records, $which, $user);
+                $ownedProvider = $this->query('SELECT id FROM kptv_stream_providers WHERE id = ? AND u_id = ?')
+                    ->bind([$provider, $userId])
+                    ->single()
+                    ->fetch();
+
+                if (!$ownedProvider) {
+                    $this->outputErrorResponse('Provider not found', 404);
+                    return;
+                }
+
+                $records = $which === 'episodes' ? $this->getProviderEpisodePlaylist($userId, $provider) : $this->getGetProviderPlaylist($userId, $provider, self::STREAM_TYPES[$which]);
+
+                if ($which === 'all') {
+                    $episodes = $this->getProviderEpisodePlaylist($userId, $provider);
+                    $records = [...($records ?: []), ...($episodes ?: [])];
+                }
+
+                $this->outputM3UPlaylist($records, $which);
             } catch (\Throwable $e) {
                 \KPT\Logger::error("Provider playlist generation failed", [
                     'provider' => $provider,
@@ -115,17 +145,13 @@ if (! class_exists('KPTV_Stream_Playlists')) {
         /**
          * Pull streams for a specific provider
          * 
-         * @param string $user The encrypted user ID we need to pull a playlist for
+         * @param int $user The authenticated user ID
          * @param string $provider The encrypted provider ID we need to pull a playlist for
-         * @param int $which Which streams are we actually pulling (0=live, 5=series, etc.)
+         * @param int $which Which streams are we actually pulling (0=live, 5=24/7, etc.)
          * @return array|bool Returns matching streams or false if none found
          */
-        private function getGetProviderPlaylist(string $user, int $provider, int $which): array|bool
+        private function getGetProviderPlaylist(int $user, int $provider, int $which): array|bool
         {
-
-            // setup the provider and user
-            $user = $this->findExportUserId($user);
-            if ($user === null) return false;
 
             // if we need to get all
             if ($which === 50) {
@@ -133,7 +159,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
             }
 
             // if we're getting series or live
-            if (in_array($which, [0, 5])) {
+            if ($which === 0) {
                 $which = [0, 5];
             }
 
@@ -149,10 +175,9 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     b.`sp_priority` As TvgType,
                     a.`s_type_id` AS StreamType
                     FROM `kptv_streams` a
-                    LEFT OUTER JOIN `kptv_stream_providers` b ON b.`id` = a.`p_id`
+                    LEFT OUTER JOIN `kptv_stream_providers` b ON b.`id` = a.`p_id` AND b.`u_id` = a.`u_id`
                     WHERE ( a.`p_id` = ? AND `a`.`u_id` = ? ) AND ( ( a.`s_active` = 1 AND a.s_other = 0 ) AND %s )
-                    GROUP BY a.`s_stream_uri`
-                    ORDER BY TvgType, a.`s_name` ASC;';
+                    ORDER BY TvgType, a.`s_name` ASC, a.`id` ASC;';
 
             // if we need to get all streams
             if (is_array($which)) {
@@ -171,21 +196,18 @@ if (! class_exists('KPTV_Stream_Playlists')) {
             $rs = $this->query($sql)->bind($params)->fetch();
 
             // return the records
-            return $this->filterRecords($rs, $which);
+            return $rs;
         }
 
         /**
          * Pull streams for a user (all providers)
          * 
-         * @param string $user The encrypted user ID we need to pull a playlist for
-         * @param int $which Which streams are we actually pulling (0=live, 5=series, etc.)
+         * @param int $user The authenticated user ID
+         * @param int $which Which streams are we actually pulling (0=live, 5=24/7, etc.)
          * @return array|bool Returns matching streams or false if none found
          */
-        private function getUserPlaylist(string $user, int $which): array|bool
+        private function getUserPlaylist(int $user, int $which): array|bool
         {
-
-            // setup the user
-            $user = KPTV::decryptFromUrl($user);
 
             // if we need to get all
             if ($which === 50) {
@@ -193,7 +215,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
             }
 
             // if we're getting series or live
-            if (in_array($which, [0, 5])) {
+            if ($which === 0) {
                 $which = [0, 5];
             }
 
@@ -209,10 +231,9 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     b.`sp_priority` AS TvgType,
                     a.`s_type_id` AS StreamType
                     FROM `kptv_streams` a
-                    LEFT OUTER JOIN `kptv_stream_providers` b ON b.`id` = a.`p_id`
+                    LEFT OUTER JOIN `kptv_stream_providers` b ON b.`id` = a.`p_id` AND b.`u_id` = a.`u_id`
                     WHERE a.`u_id` = ? AND ( ( a.`s_active` = 1 AND a.s_other = 0 ) AND %s )
-                    GROUP BY a.`s_stream_uri`
-                    ORDER BY TvgType, a.`s_name` ASC;';
+                    ORDER BY TvgType, a.`s_name` ASC, a.`id` ASC;';
 
             // if we need to get all streams
             if (is_array($which)) {
@@ -231,20 +252,17 @@ if (! class_exists('KPTV_Stream_Playlists')) {
             $rs = $this->query($sql)->bind($params)->fetch();
 
             // return the records
-            return $this->filterRecords($rs, $which);
+            return $rs;
         }
 
         /**
          * Pull series episodes for a user (all providers)
          * 
-         * @param string $user The encrypted user ID we need to pull a playlist for
+         * @param int $user The authenticated user ID
          * @return array|bool Returns matching episodes or false if none found
          */
-        private function getUserEpisodePlaylist(string $user): array|bool
+        private function getUserEpisodePlaylist(int $user): array|bool
         {
-
-            // setup the user
-            $user = KPTV::decryptFromUrl($user);
 
             // setup the query to run
             $sql = 'SELECT
@@ -259,11 +277,10 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     c.`sp_priority` As TvgType,
                     b.`s_type_id` AS StreamType
                     FROM `kptv_stream_episodes` a
-                    INNER JOIN `kptv_streams` b ON b.`id` = a.`s_id`
-                    LEFT OUTER JOIN `kptv_stream_providers` c ON c.`id` = a.`p_id`
+                    INNER JOIN `kptv_streams` b ON b.`id` = a.`s_id` AND b.`u_id` = a.`u_id` AND b.`p_id` = a.`p_id`
+                    LEFT OUTER JOIN `kptv_stream_providers` c ON c.`id` = a.`p_id` AND c.`u_id` = a.`u_id`
                     WHERE a.`u_id` = ? AND ( ( b.`s_active` = 1 AND b.`s_other` = 0 ) AND b.`s_type_id` = 10 )
-                    GROUP BY a.`se_stream_uri`
-                    ORDER BY TvgType, b.`s_name`, a.`se_season`, a.`se_episode_num` ASC;';
+                    ORDER BY TvgType, b.`s_name`, a.`se_season`, a.`se_episode_num` ASC, a.`id` ASC;';
 
             // return the recordset
             return $this->query($sql)->bind([$user])->fetch();
@@ -272,16 +289,12 @@ if (! class_exists('KPTV_Stream_Playlists')) {
         /**
          * Pull series episodes for a specific provider
          * 
-         * @param string $user The encrypted user ID we need to pull a playlist for
+         * @param int $user The authenticated user ID
          * @param int $provider The provider ID we need to pull a playlist for
          * @return array|bool Returns matching episodes or false if none found
          */
-        private function getProviderEpisodePlaylist(string $user, int $provider): array|bool
+        private function getProviderEpisodePlaylist(int $user, int $provider): array|bool
         {
-
-            // setup the provider and user
-            $user = $this->findExportUserId($user);
-            if ($user === null) return false;
 
             // setup the query to run
             $sql = 'SELECT
@@ -296,11 +309,10 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     c.`sp_priority` As TvgType,
                     b.`s_type_id` AS StreamType
                     FROM `kptv_stream_episodes` a
-                    INNER JOIN `kptv_streams` b ON b.`id` = a.`s_id`
-                    LEFT OUTER JOIN `kptv_stream_providers` c ON c.`id` = a.`p_id`
+                    INNER JOIN `kptv_streams` b ON b.`id` = a.`s_id` AND b.`u_id` = a.`u_id` AND b.`p_id` = a.`p_id`
+                    LEFT OUTER JOIN `kptv_stream_providers` c ON c.`id` = a.`p_id` AND c.`u_id` = a.`u_id`
                     WHERE ( a.`p_id` = ? AND a.`u_id` = ? ) AND ( ( b.`s_active` = 1 AND b.`s_other` = 0 ) AND b.`s_type_id` = 10 )
-                    GROUP BY a.`se_stream_uri`
-                    ORDER BY TvgType, b.`s_name`, a.`se_season`, a.`se_episode_num` ASC;';
+                    ORDER BY TvgType, b.`s_name`, a.`se_season`, a.`se_episode_num` ASC, a.`id` ASC;';
 
             // return the recordset
             return $this->query($sql)->bind([$provider, $user])->fetch();
@@ -313,74 +325,63 @@ if (! class_exists('KPTV_Stream_Playlists')) {
          * @param string $which Stream type name
          * @return void Outputs M3U content directly
          */
-        private function outputM3UPlaylist($records, string $which, ?string $user = null): void
+        private function outputM3UPlaylist(array|bool $records, string $which): void
         {
+            header('Content-Type: application/mpegurl');
+            header('Content-Disposition: attachment; filename="' . $which . '.m3u8"');
+            header('Cache-Control: private, no-store');
+            header_remove('Expires');
+            header_remove('Set-Cookie');
 
-            // make sure there's records
-            if ($records) {
+            echo "#EXTM3U" . PHP_EOL;
 
-                // hold the user
-                $user = KPTV::decryptFromUrl($user);
-
-                // set the mimetype and filename to download
-                header('Content-Type: application/mpegurl');
-                header('Content-Disposition: attachment; filename="' . $which . '.m3u8"');
-
-                // set the expires and caching headers
-                header('Expires: ' . gmdate("D, d M Y H:i:s", time() + \KPT\DateTime::DAY_IN_SECONDS) . " GMT", true);
-                header('Cache-Control: public, max-age=' . \KPT\DateTime::DAY_IN_SECONDS, true);
-                header_remove('set-cookie');
-
-                // start the M3U no matter what
-                echo "#EXTM3U" . PHP_EOL;
-
-                // loop over the records
-                foreach ($records as $rec) {
-
-                    // start creating the EXTINF line
-                    $extinf = sprintf('#EXTINF:-1 tvg-name="%s" tvg-chno="%s" tvg-type="%s"', $rec->TvgName, $rec->TvgChNo, $rec->TvgType);
-
-                    // get a group based on the stream type (live, series, vod)
-                    // but only set it if there is nothing in TvgGroup
-                    $group = match ($rec->StreamType) {
-                        0 => 'Live Channels',
-                        5 => '24/7 Channels',
-                        4 => 'VOD;Video on Demand',
-                        10 => 'Series',
-                        default => 'other'
-                    };
-                    $group = ($rec->TvgGroup) ?? $group;
-
-                    // write the group for the m3u
-                    $extinf .= sprintf(' tvg-group="%s"', $group);
-                    $extinf .= sprintf(' group-title="%s"', $group);
-
-                    // if there's a tvg-id
-                    if (! empty($rec->TvgID)) {
-                        $extinf .= sprintf(' tvg-id="%s"', $rec->TvgID);
-                    }
-
-                    // setup the stream logo
-                    $the_logo = null;
-                    if ($this->logo && 0 === $rec->StreamType) {
-                        $the_logo = \KPTV::getLogoFromName($rec->TvgName);
-                    }
-                    $stream_logo = ($the_logo) ?: $rec->TvgLogo ?? 'https://cdn.kevp.us/tv/kptv-logo.png';
-
-                    // add the logo
-                    $extinf .= sprintf(' tvg-logo="%s"', $stream_logo);
-
-                    // finish up the extinf line and write it out
-                    $extinf .= sprintf(', %s', $rec->TvgName);
-                    echo $extinf . PHP_EOL;
-
-                    // write out the stream url line
-                    echo $rec->Stream . PHP_EOL;
+            $seen = [];
+            foreach ($records ?: [] as $rec) {
+                $stream = (string)$rec->Stream;
+                if (isset($seen[$stream]) || !preg_match('~\A[a-z][a-z0-9+.-]*://[^\x00-\x20\x7f]+\z~i', $stream)) {
+                    continue;
                 }
 
-                // exit the writeout
-                exit;
+                $seen[$stream] = true;
+
+                $type = (int)$rec->StreamType;
+                $group = $rec->TvgGroup ?? match ($type) {
+                    0 => 'Live Channels',
+                    5 => '24/7 Channels',
+                    4 => 'VOD;Video on Demand',
+                    10 => 'Series',
+                    default => 'other',
+                };
+                $logo = $this->logo && $type === 0 ? \KPTV::getLogoFromName($rec->TvgName) : null;
+                $attributes = [
+                    'tvg-name' => $rec->TvgName,
+                    'tvg-chno' => $rec->TvgChNo,
+                    'tvg-type' => $rec->TvgType,
+                    'tvg-group' => $group,
+                    'group-title' => $group,
+                ];
+
+                if (!empty($rec->TvgID)) {
+                    $attributes['tvg-id'] = $rec->TvgID;
+                }
+                $attributes['tvg-logo'] = $logo ?: ($rec->TvgLogo ?? 'https://cdn.kevp.us/tv/kptv-logo.png');
+
+                $extinf = '#EXTINF:-1';
+                foreach ($attributes as $name => $value) {
+                    $value = str_replace('"', "'", $this->playlistLine((string)$value));
+                    $extinf .= sprintf(' %s="%s"', $name, $value);
+                }
+
+                echo $extinf . ', ' . $this->playlistLine((string)$rec->TvgName) . PHP_EOL;
+                echo $stream . PHP_EOL;
             }
+
+            exit;
+        }
+
+        private function playlistLine(string $value): string
+        {
+            return preg_replace('/[\x00-\x1f\x7f]/', ' ', $value);
         }
 
         /**
@@ -389,47 +390,22 @@ if (! class_exists('KPTV_Stream_Playlists')) {
          * @param string $message Error message
          * @return void Outputs error response
          */
-        private function outputErrorResponse(string $message): void
+        private function outputErrorResponse(string $message, int $status = 500): void
         {
 
             // Set error headers
-            http_response_code(500);
+            http_response_code($status);
             header('Content-Type: application/mpegurl');
+            header('Cache-Control: private, no-store');
+            header_remove('Expires');
 
             // Output minimal M3U with error
             echo "#EXTM3U" . PHP_EOL;
             echo "# Error: {$message}" . PHP_EOL;
+            exit;
         }
 
 
-        /**
-         * Secondary filter for the retrieved recordset
-         * 
-         * @param array|bool $records The records returned from the database
-         * @param int|array $which Which streams were pulled
-         * @return array|bool Returns the filtered records or the original value
-         */
-        private function filterRecords(array|bool $records, int|array $which): array|bool
-        {
-
-            // nothing to filter
-            if (! $records || is_array($which)) return $records;
-
-            // the group we need to check against
-            $needle = '24/7 Channels';
-
-            // series: everything except the 24/7 groups
-            if ($which === 5) {
-                $records = array_filter($records, fn($rec) => stripos($rec->TvgGroup ?? '', $needle) === false);
-
-                // live: the 24/7 groups plus all live streams
-            } elseif ($which === 0) {
-                $records = array_filter($records, fn($rec) => stripos($rec->TvgGroup ?? '', $needle) !== false || (int) $rec->StreamType === 0);
-            }
-
-            // return the re-indexed records
-            return array_values($records);
-        }
     }
 }
 
