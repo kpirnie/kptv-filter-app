@@ -15,6 +15,25 @@ defined('KPTV_PATH') || die('Direct Access is not allowed!');
 // ==================== MIDDLEWARE DEFINITIONS ===============
 // =============================================================
 
+$countRequest = static function (string $scope, int $limit, int $window, string $userId = ''): object {
+    // only use the address supplied by the server, not request forwarding headers
+    $address = filter_var($_SERVER['REMOTE_ADDR'] ?? '', FILTER_VALIDATE_IP);
+    $ip = $address === false ? '' : bin2hex(inet_pton($address));
+    $key = hash('sha256', $ip . ':' . $userId);
+
+    $db = new \KPT\Database(KPTV::get_setting('database'));
+    $result = $db->query('CALL CountRequestInRateWindow(?, ?, ?, ?)')
+        ->bind([$scope, $key, $limit, $window])
+        ->single()
+        ->fetch();
+
+    if (!$result) {
+        throw new RuntimeException('Request rate limit is unavailable.', 503);
+    }
+
+    return $result;
+};
+
 $middlewareDefinitions = [
 
     // Guest-only middleware (user must NOT be logged in)
@@ -86,53 +105,40 @@ $middlewareDefinitions = [
         return true;
     },
 
-    'auth_rate_limit' => function () {
-        $ip       = \KPT\Http::getUserIp();
-        $cacheKey = 'auth_rl_' . md5($ip);
-        $limit    = 10;  // max attempts
-        $window   = 300; // 5 minutes
-
-        $attempts = \KPT\Cache::get($cacheKey) ?: 0;
-
-        if ($attempts >= $limit) {
-            if (\KPT\Http::isAjax()) {
-                header('Content-Type: application/json');
-                http_response_code(429);
-                echo json_encode(['error' => 'Too many attempts. Please try again later.']);
-                exit;
-            }
-            KPTV::message_with_redirect(
-                '/users/login',
-                'danger',
-                'Too many attempts. Please try again in 5 minutes.'
-            );
-            exit;
+    'auth_rate_limit' => function () use ($countRequest) {
+        $result = $countRequest('auth', 10, 300);
+        if ((int)$result->allowed === 1) {
+            return true;
         }
 
-        \KPT\Cache::set($cacheKey, $attempts + 1, $window);
-
-        return true;
-    },
-
-    'api_rate_limit' => function () {
-        $ip       = \KPT\Http::getUserIp();
-        $userId   = \KPTV_User::get_current_user()->id ?? 'anon';
-        $cacheKey = 'api_rl_' . md5($ip . $userId);
-        $limit    = 4096; // max attempts
-        $window   = 15;  // 1 minute
-
-        $attempts = \KPT\Cache::get($cacheKey) ?: 0;
-
-        if ($attempts >= $limit) {
+        header('Retry-After: ' . (int)$result->retry_after);
+        if (\KPT\Http::isAjax()) {
             header('Content-Type: application/json');
             http_response_code(429);
-            echo json_encode(['error' => 'Too many requests. Please slow down.']);
+            echo json_encode(['error' => 'Too many attempts. Please try again later.']);
             exit;
         }
 
-        \KPT\Cache::set($cacheKey, $attempts + 1, $window);
+        KPTV::message_with_redirect(
+            '/users/login',
+            'danger',
+            'Too many attempts. Please try again in a few minutes.'
+        );
+        exit;
+    },
 
-        return true;
+    'api_rate_limit' => function () use ($countRequest) {
+        $userId = (string)(\KPTV_User::get_current_user()->id ?? 'anon');
+        $result = $countRequest('api', 4096, 15, $userId);
+        if ((int)$result->allowed === 1) {
+            return true;
+        }
+
+        header('Retry-After: ' . (int)$result->retry_after);
+        header('Content-Type: application/json');
+        http_response_code(429);
+        echo json_encode(['error' => 'Too many requests. Please slow down.']);
+        exit;
     },
 
 ];
@@ -398,7 +404,7 @@ $post_user_routes = [
     [
         'method' => 'POST',
         'path' => '/users/login',
-        'middleware' => ['guest_only', 'auth_rate_limit', 'csrf_protection'],
+        'middleware' => ['guest_only', 'csrf_protection', 'auth_rate_limit'],
         'handler' => 'KPTV_User@login' // Class@Method
     ],
 
@@ -406,7 +412,7 @@ $post_user_routes = [
     [
         'method' => 'POST',
         'path' => '/users/register',
-        'middleware' => ['guest_only', 'auth_rate_limit', 'csrf_protection'],
+        'middleware' => ['guest_only', 'csrf_protection', 'auth_rate_limit'],
         'handler' => 'KPTV_User@register' // Class@Method
     ],
 
@@ -422,7 +428,7 @@ $post_user_routes = [
     [
         'method' => 'POST',
         'path' => '/users/forgot',
-        'middleware' => ['guest_only', 'auth_rate_limit', 'csrf_protection'],
+        'middleware' => ['guest_only', 'csrf_protection', 'auth_rate_limit'],
         'handler' => 'KPTV_User@forgot' // Class@Method
     ],
 
@@ -430,7 +436,7 @@ $post_user_routes = [
     [
         'method' => 'POST',
         'path' => '/users/reset',
-        'middleware' => ['auth_rate_limit', 'csrf_protection'],
+        'middleware' => ['csrf_protection', 'auth_rate_limit'],
         'handler' => 'KPTV_User@resetPassword',
     ],
 
