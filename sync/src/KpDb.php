@@ -297,16 +297,29 @@ class KpDb
         return $affected;
     }
 
-    public function updateSeriesModified(int $userId, int $providerId, int $streamId, string $modified): void
-    {
+    public function updateStreamFields(
+        int $userId,
+        int $providerId,
+        int $streamId,
+        array $data,
+        ?int $expectedType = null
+    ): int {
         $table = $this->tablePrefix . 'streams';
-        if ($this->db->query("UPDATE {$table} SET s_series_modified = ?, s_updated = s_updated
-                WHERE id = ? AND u_id = ? AND p_id = ?")
-            ->bind([$modified, $streamId, $userId, $providerId])
-            ->execute() === false
-        ) {
-            throw new \RuntimeException('Could not update series modification time');
+        $set = implode(', ', array_map(static fn ($column) => "{$column} = ?", array_keys($data)));
+        $sql = "UPDATE {$table} SET {$set}, s_updated = s_updated WHERE id = ? AND u_id = ? AND p_id = ?";
+        $params = [...array_values($data), $streamId, $userId, $providerId];
+
+        if ($expectedType !== null) {
+            $sql .= ' AND s_type_id = ?';
+            $params[] = $expectedType;
         }
+
+        $affected = $this->db->query($sql)->bind($params)->execute();
+        if ($affected === false) {
+            throw new \RuntimeException('Could not update stream');
+        }
+
+        return $affected;
     }
 
     public function delete(string $table, array $where): int

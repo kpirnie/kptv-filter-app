@@ -107,7 +107,7 @@ class SyncEngine
             unset($rawStreams);
 
             echo "Syncing to main streams table...\n";
-            $syncedCount = $this->syncTempToStreams($scope, $otherScope);
+            $syncedCount = $this->syncTempToStreams($userId, $providerId, $scope, $otherScope);
 
             $this->db->delete('stream_temp', $scope);
             $this->db->commit();
@@ -145,7 +145,7 @@ class SyncEngine
                 $this->db->insert_many(
                     table: 'stream_temp',
                     data: $tempRecords,
-                    ignore_duplicates: true,
+                    ignore_duplicates: false,
                     batch_size: 1000
                 );
                 $insertedCount += count($tempRecords);
@@ -157,7 +157,7 @@ class SyncEngine
             $this->db->insert_many(
                 table: 'stream_temp',
                 data: $tempRecords,
-                ignore_duplicates: true,
+                ignore_duplicates: false,
                 batch_size: 1000
             );
             $insertedCount += count($tempRecords);
@@ -166,7 +166,7 @@ class SyncEngine
         echo sprintf("Inserted %s records into temporary table\n", number_format($insertedCount));
     }
 
-    private function syncTempToStreams(array $scope, array $otherScope): int
+    private function syncTempToStreams(int $userId, int $providerId, array $scope, array $otherScope): int
     {
         $existingStreams = $this->db->get_all(
             table: 'streams',
@@ -304,17 +304,22 @@ class SyncEngine
             number_format($unchanged)
         );
 
+        $updatedIds = [];
+
         // Batch URI updates
         if (!empty($uriUpdates)) {
             echo "Updating stream URIs...\n";
             $updateCount = 0;
             foreach ($uriUpdates as [$streamId, $uri, $extras]) {
-                $this->db->execute_raw(
-                    "UPDATE kptv_streams SET s_stream_uri = ?, s_extras = ?, s_updated = s_updated WHERE id = ?",
-                    [$uri, $extras, $streamId]
-                );
-                $updateCount++;
-                if ($updateCount % 500 === 0) {
+                $changed = $this->db->updateStreamFields($userId, $providerId, $streamId, [
+                    's_stream_uri' => $uri,
+                    's_extras' => $extras,
+                ]);
+                if ($changed) {
+                    $updatedIds[$streamId] = true;
+                }
+                $updateCount += $changed;
+                if ($changed && $updateCount % 500 === 0) {
                     echo sprintf("  Updated %s streams...\n", number_format($updateCount));
                 }
             }
@@ -326,12 +331,12 @@ class SyncEngine
             echo "Updating stream names...\n";
             $updateCount = 0;
             foreach ($nameUpdates as [$streamId, $name]) {
-                $this->db->execute_raw(
-                    "UPDATE kptv_streams SET s_orig_name = ?, s_updated = s_updated WHERE id = ?",
-                    [$name, $streamId]
-                );
-                $updateCount++;
-                if ($updateCount % 500 === 0) {
+                $changed = $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_orig_name' => $name]);
+                if ($changed) {
+                    $updatedIds[$streamId] = true;
+                }
+                $updateCount += $changed;
+                if ($changed && $updateCount % 500 === 0) {
                     echo sprintf("  Updated %s streams...\n", number_format($updateCount));
                 }
             }
@@ -339,13 +344,15 @@ class SyncEngine
         }
 
         if ($typeUpdates) {
+            $reclassified = 0;
             foreach ($typeUpdates as $streamId) {
-                $this->db->execute_raw(
-                    "UPDATE kptv_streams SET s_type_id = 5, s_updated = s_updated WHERE id = ? AND s_type_id = 0",
-                    [$streamId]
-                );
+                $changed = $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_type_id' => 5], 0);
+                if ($changed) {
+                    $updatedIds[$streamId] = true;
+                }
+                $reclassified += $changed;
             }
-            echo sprintf("Reclassified %s live streams as 24/7\n", number_format(count($typeUpdates)));
+            echo sprintf("Reclassified %s live streams as 24/7\n", number_format($reclassified));
         }
 
         // Batch inserts - full data for new streams
@@ -376,13 +383,13 @@ class SyncEngine
             $this->db->insert_many(
                 table: 'streams',
                 data: $insertRecords,
-                ignore_duplicates: true,
+                ignore_duplicates: false,
                 batch_size: 500
             );
             echo sprintf("Inserted %s new streams\n", number_format(count($inserts)));
         }
 
-        return count($uriUpdates) + count($nameUpdates) + count($typeUpdates) + count($inserts);
+        return count($updatedIds) + count($inserts);
     }
 
     private function findMovedStreams(array $scope, array &$pendingPairs, array &$existingByPair): void

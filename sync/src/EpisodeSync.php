@@ -247,7 +247,7 @@ class EpisodeSync
                 ]);
             }
 
-            $this->db->updateSeriesModified($userId, $providerId, $streamId, $modified);
+            $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_series_modified' => $modified]);
             $this->db->commit();
             return $written;
         } catch (\Throwable $error) {
