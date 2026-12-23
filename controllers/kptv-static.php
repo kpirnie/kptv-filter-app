@@ -429,18 +429,18 @@ if (! class_exists('KPTV_Static')) {
                 ],
                 'streams' => [
                     'bulk' => [
-                        'live' => ['livestreamact' => self::bulk_activate_action()] + self::bulk_move_actions(0),
-                        'series' => ['seriesstreamact' => self::bulk_activate_action()] + self::bulk_move_actions(10),
-                        '247' => ['247streamact' => self::bulk_activate_action()] + self::bulk_move_actions(5),
-                        'vod' => ['vodstreamact' => self::bulk_activate_action()] + self::bulk_move_actions(4),
-                        'other' => self::bulk_move_actions(99),
+                        'live' => ['livestreamact' => self::bulk_activate_action($userId)] + self::bulk_move_actions(0, $userId),
+                        'series' => ['seriesstreamact' => self::bulk_activate_action($userId)] + self::bulk_move_actions(10, $userId),
+                        '247' => ['247streamact' => self::bulk_activate_action($userId)] + self::bulk_move_actions(5, $userId),
+                        'vod' => ['vodstreamact' => self::bulk_activate_action($userId)] + self::bulk_move_actions(4, $userId),
+                        'other' => self::bulk_move_actions(99, $userId),
                     ],
                     'row' => [
-                        'live' => self::row_move_actions(0),
-                        'series' => self::row_move_actions(10),
-                        '247' => self::row_move_actions(5),
-                        'vod' => self::row_move_actions(4),
-                        'other' => self::row_move_actions(99),
+                        'live' => self::row_move_actions(0, $userId),
+                        'series' => self::row_move_actions(10, $userId),
+                        '247' => self::row_move_actions(5, $userId),
+                        'vod' => self::row_move_actions(4, $userId),
+                        'other' => self::row_move_actions(99, $userId),
                     ],
                     'form' => [
                         // general
@@ -1352,10 +1352,11 @@ if (! class_exists('KPTV_Static')) {
          * @param object $db Our database object
          * @param int $id The id of the record to move
          * @param int $type The type we're moving
+         * @param int $userId The signed-in stream owner
          * 
          * @return bool Returns the success
          */
-        public static function moveToType($db, int $id, int $type = 99): bool
+        public static function moveToType($db, int $id, int $type, int $userId): bool
         {
 
             // Use transaction for multiple operations
@@ -1371,14 +1372,14 @@ if (! class_exists('KPTV_Static')) {
                 // if we're moving OUT of other only set set s_other to 0
                 if ($type === 99) {
                     $result = $db
-                        ->query('UPDATE `kptv_streams` SET `s_other` = 1 WHERE `id` = ?')
-                        ->bind([$id])
+                        ->query('UPDATE `kptv_streams` SET `s_other` = 1 WHERE `id` = ? AND `u_id` = ?')
+                        ->bind([$id, $userId])
                         ->execute();
                 } else {
                     // move it
                     $result = $db
-                        ->query('UPDATE `kptv_streams` SET `s_type_id` = ?, `s_other` = 0 WHERE `id` = ?')
-                        ->bind([$type, $id])
+                        ->query('UPDATE `kptv_streams` SET `s_type_id` = ?, `s_other` = 0 WHERE `id` = ? AND `u_id` = ?')
+                        ->bind([$type, $id, $userId])
                         ->execute();
                 }
 
@@ -1651,7 +1652,7 @@ if (! class_exists('KPTV_Static')) {
          * @param int $exclude The s_type_id to omit from the generated actions
          * @return array The generated bulk actions
          */
-        private static function bulk_move_actions(int $exclude): array
+        private static function bulk_move_actions(int $exclude, int $userId): array
         {
             $actions = [];
 
@@ -1664,7 +1665,7 @@ if (! class_exists('KPTV_Static')) {
                     'label' => sprintf('Move to %s Streams', $type['label']),
                     'icon' => $type['icon'],
                     'confirm' => sprintf('Move the selected records to %s streams?', $type['label']),
-                    'callback' => function ($selectedIds, $database, $tableName) use ($typeId) {
+                    'callback' => function ($selectedIds, $database, $tableName) use ($typeId, $userId) {
 
                         // make sure we have selected items
                         if (empty($selectedIds)) return false;
@@ -1675,7 +1676,7 @@ if (! class_exists('KPTV_Static')) {
                         try {
                             // Process all selected IDs
                             foreach ($selectedIds as $id) {
-                                $result = KPTV::moveToType($database, $id, $typeId);
+                                $result = KPTV::moveToType($database, $id, $typeId, $userId);
                                 if ($result) {
                                     $successCount++;
                                 }
@@ -1705,7 +1706,7 @@ if (! class_exists('KPTV_Static')) {
          * @param int $exclude The s_type_id to omit from the generated actions
          * @return array The generated row actions
          */
-        private static function row_move_actions(int $exclude): array
+        private static function row_move_actions(int $exclude, int $userId): array
         {
             $actions = [
                 'html' => [
@@ -1722,10 +1723,10 @@ if (! class_exists('KPTV_Static')) {
                 $actions['move' . $type['slug']] = [
                     'icon' => $type['icon'],
                     'title' => sprintf('Move This Stream to %s Streams', $type['label']),
-                    'callback' => function ($rowId, $rowData, $database, $tableName) use ($typeId) {
+                    'callback' => function ($rowId, $rowData, $database, $tableName) use ($typeId, $userId) {
 
                         // move the stream
-                        return KPTV::moveToType($database, $rowId, $typeId);
+                        return KPTV::moveToType($database, $rowId, $typeId, $userId);
                     },
                     'confirm' => 'Are you sure you want to move this stream?',
                     'success_message' => 'The stream has been moved.',
@@ -1744,23 +1745,23 @@ if (! class_exists('KPTV_Static')) {
          * 
          * @return array The generated bulk action
          */
-        private static function bulk_activate_action(): array
+        private static function bulk_activate_action(int $userId): array
         {
             return [
                 'label' => '(De)Activate Streams',
                 'icon' => 'crosshairs',
-                'callback' => function ($selectedIds, $database, $tableName) {
+                'callback' => function ($selectedIds, $database, $tableName) use ($userId) {
 
                     // make sure we have records selected
                     if (empty($selectedIds)) return false;
                     $tableName = KPTV::validateTableName($tableName);
                     // setup the placeholders and the query
                     $placeholders = implode(',', array_fill(0, count($selectedIds), '?'));
-                    $sql = "UPDATE {$tableName} SET s_active = NOT s_active WHERE id IN ({$placeholders})";
+                    $sql = "UPDATE {$tableName} SET s_active = NOT s_active WHERE u_id = ? AND id IN ({$placeholders})";
 
                     // return the execution
                     return $database->query($sql)
-                        ->bind($selectedIds)
+                        ->bind([$userId, ...$selectedIds])
                         ->execute() !== false;
                 },
                 'confirm' => 'Are you sure you want to (de)activate these streams?',

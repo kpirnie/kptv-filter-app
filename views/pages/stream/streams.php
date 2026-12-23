@@ -27,14 +27,11 @@ $active_value = $valid_active[$active_filter] ?? null;
 // setup the user id
 $userId = \KPTV_User::get_current_user()->id;
 
-// setup the form fields
-$formFieldsConfig = \KPTV::view_configs('streams', userId: $userId)->form ?? [];
-
-// setup the row actions - extract from view_configs
-$rowActionsConfig = \KPTV::view_configs('streams')->row ?? [];
-
-// setup the bulk actions - extract from view_configs
-$bulkActionsConfig = \KPTV::view_configs('streams')->bulk ?? [];
+// setup the stream forms and actions
+$viewConfig = \KPTV::view_configs('streams', userId: $userId);
+$formFieldsConfig = $viewConfig->form ?? [];
+$rowActionsConfig = $viewConfig->row ?? [];
+$bulkActionsConfig = $viewConfig->bulk ?? [];
 
 // Configure database via constructor
 $dbconf = (array) \KPTV::get_setting('database');
@@ -45,7 +42,7 @@ $dt = new DataTables($dbconf);
 // configure the datatable
 $dt->table('kptv_streams s')
     ->primaryKey('s.id')  // Use qualified primary key
-    ->join('LEFT', 'kptv_stream_providers p', 's.p_id = p.id')
+    ->join('LEFT', 'kptv_stream_providers p', 's.p_id = p.id AND s.u_id = p.u_id')
     ->where(array_filter([
         [ // unless specified as OR, it should always be AND
             'field' => 's.u_id',
@@ -132,6 +129,20 @@ $dt->table('kptv_streams s')
         $rowActionsConfig[$type_filter],
         ['edit', 'delete'],
     ]);
+
+// validate submitted provider IDs against the signed-in user's provider list
+foreach ($_POST as $field => $providerId) {
+    if (preg_replace('/[^a-zA-Z0-9_.-]/', '', trim($field)) !== 'p_id') {
+        continue;
+    }
+
+    if (!is_string($providerId) || !array_key_exists($providerId, $formFieldsConfig['p_id']['options'])) {
+        http_response_code(400);
+        header('Content-Type: application/json');
+        echo json_encode(['success' => false, 'message' => 'Select one of your providers.']);
+        exit;
+    }
+}
 
 // Handle AJAX requests (before any HTML output)
 if (isset($_POST['action']) || isset($_GET['action'])) {
