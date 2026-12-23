@@ -20,16 +20,16 @@ $dbconf = (array) KPTV::get_setting('database');
 $dt = new KPT\DataTables($dbconf);
 
 // setup the row actions - extract from view_configs
-$bulkActionsConfig = KPTV::view_configs('missing')->bulk;
+$bulkActionsConfig = KPTV::view_configs('missing', userId: $userId)->bulk;
 
 // setup the row actions - extract from view_configs
-$rowActionsConfig = KPTV::view_configs('missing')->row;
+$rowActionsConfig = KPTV::view_configs('missing', userId: $userId)->row;
 
 // configure the datatable
 $dt->table('kptv_stream_missing m')
     ->primaryKey('m.id')  // Use qualified primary key
-    ->join('LEFT', 'kptv_stream_providers p', 'm.p_id = p.id')
-    ->join('LEFT', 'kptv_streams s', 'm.stream_id = s.id')
+    ->join('LEFT', 'kptv_stream_providers p', 'm.p_id = p.id AND m.u_id = p.u_id')
+    ->join('LEFT', 'kptv_streams s', 'm.stream_id = s.id AND m.u_id = s.u_id AND m.p_id = s.p_id')
     ->where([
         [ // unless specified as OR, it should always be AND
             'field' => 'm.u_id',

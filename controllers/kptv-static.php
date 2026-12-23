@@ -546,32 +546,8 @@ if (! class_exists('KPTV_Static')) {
                             'label' => 'Delete Streams<br />(also deletes the master stream)',
                             'icon' => 'trash',
                             'confirm' => 'Are you sure you want to delete these streams?',
-                            'callback' => function ($selectedIds, $db, $tableName) {
-                                // make sure we have records selected
-                                if (empty($selectedIds)) return false;
-                                $tableName = KPTV::validateTableName($tableName);
-                                // setup the placeholders and the query
-                                $placeholders = implode(',', array_fill(0, count($selectedIds), '?'));
-                                $sql = "SELECT stream_id FROM {$tableName} WHERE id IN ({$placeholders})";
-
-                                // get the records
-                                $rs = $db->query($sql)
-                                    ->bind($selectedIds)
-                                    ->fetch();
-
-                                // loop the records
-                                foreach ($rs as $rec) {
-                                    if ($rec->stream_id > 0) {
-                                        $db->query("DELETE FROM `kptv_streams` WHERE `id` = ?")
-                                            ->bind($rec->stream_id)
-                                            ->execute();
-                                    }
-                                }
-
-                                // return the execution
-                                return $db->query("DELETE FROM {$tableName} WHERE id IN ({$placeholders})")
-                                    ->bind($selectedIds)
-                                    ->execute() !== false;
+                            'callback' => function ($selectedIds, $db) use ($userId) {
+                                return self::removeMissingStreams($db, $userId, $selectedIds, true);
                             },
                             'success_message' => 'Records deleted',
                             'error_message' => 'Failed to delete the records'
@@ -580,17 +556,8 @@ if (! class_exists('KPTV_Static')) {
                             'label' => 'Clear Missing Streams<br />(only removes them from here)',
                             'icon' => 'ban',
                             'confirm' => 'Are you sure you want to delete these streams?',
-                            'callback' => function ($selectedIds, $db, $tableName) {
-                                // make sure we have records selected
-                                if (empty($selectedIds)) return false;
-                                $tableName = KPTV::validateTableName($tableName);
-                                // setup the placeholders and the query
-                                $placeholders = implode(',', array_fill(0, count($selectedIds), '?'));
-
-                                // return the execution
-                                return $db->query("DELETE FROM {$tableName} WHERE id IN ({$placeholders})")
-                                    ->bind($selectedIds)
-                                    ->execute() !== false;
+                            'callback' => function ($selectedIds, $db) use ($userId) {
+                                return self::removeMissingStreams($db, $userId, $selectedIds, false);
                             },
                             'success_message' => 'Records deleted',
                             'error_message' => 'Failed to delete the records'
@@ -620,21 +587,8 @@ if (! class_exists('KPTV_Static')) {
                                 'icon' => 'trash',
                                 'title' => 'Delete the Stream<br />(also deletes the master)',
                                 'confirm' => 'Are you want to remove this stream?',
-                                'callback' => function ($rowId, $rowData, $db, $tableName) {
-                                    // make sure we have a row ID
-                                    if (empty($rowId)) return false;
-
-                                    // its a stream id
-                                    if ($rowData["m.stream_id"] > 0) {
-                                        $db->query("DELETE FROM `kptv_streams` WHERE `id` = ?")
-                                            ->bind($rowData["m.stream_id"])
-                                            ->execute();
-                                    }
-
-                                    // delete the missing record
-                                    return $db->query("DELETE FROM `kptv_stream_missing` WHERE `id` = ?")
-                                        ->bind($rowId)
-                                        ->execute() !== false;
+                                'callback' => function ($rowId, $rowData, $db) use ($userId) {
+                                    return self::removeMissingStreams($db, $userId, [$rowId], true);
                                 },
                                 'success_message' => 'The stream has been deleted.',
                                 'error_message' => 'Failed to delete the stream.',
@@ -643,14 +597,8 @@ if (! class_exists('KPTV_Static')) {
                                 'icon' => 'ban',
                                 'title' => 'Clear the Stream<br />(only deletes it from here)',
                                 'confirm' => 'Are you want to remove this stream?',
-                                'callback' => function ($rowId, $rowData, $db, $tableName) {
-                                    // make sure we have a row ID
-                                    if (empty($rowId)) return false;
-
-                                    // delete the missing record
-                                    return $db->query("DELETE FROM `kptv_stream_missing` WHERE `id` = ?")
-                                        ->bind($rowId)
-                                        ->execute() !== false;
+                                'callback' => function ($rowId, $rowData, $db) use ($userId) {
+                                    return self::removeMissingStreams($db, $userId, [$rowId], false);
                                 },
                                 'success_message' => 'The stream has been deleted.',
                                 'error_message' => 'Failed to delete the stream.',
@@ -1448,6 +1396,29 @@ if (! class_exists('KPTV_Static')) {
                 $db->rollback();
                 return false;
             }
+        }
+
+        /**
+         * Clear selected missing records and optionally delete their streams.
+         */
+        private static function removeMissingStreams(object $db, int $userId, array $ids, bool $deleteStreams): bool
+        {
+            if (!$userId || !$ids) {
+                return false;
+            }
+
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $sql = $deleteStreams
+                ? 'DELETE m, s, e FROM `kptv_stream_missing` m
+                    LEFT JOIN `kptv_streams` s ON s.id = m.stream_id AND m.stream_id > 0
+                        AND s.u_id = m.u_id AND s.p_id = m.p_id
+                    LEFT JOIN `kptv_stream_episodes` e ON e.s_id = s.id
+                        AND e.u_id = s.u_id AND e.p_id = s.p_id'
+                : 'DELETE m FROM `kptv_stream_missing` m';
+
+            return $db->query($sql . " WHERE m.u_id = ? AND m.id IN ({$placeholders})")
+                ->bind([$userId, ...$ids])
+                ->execute() !== false;
         }
 
         /**
