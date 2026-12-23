@@ -60,9 +60,7 @@ $dt->table('kptv_stream_missing m')
     ->actionGroups($rowActionsConfig);
 
 // Handle AJAX requests (before any HTML output)
-if (isset($_POST['action']) || isset($_GET['action'])) {
-    $dt->handleAjax();
-}
+\KPTV::handleDataTableAjax($dt);
 
 // pull in the header
 KPTV::pull_header();

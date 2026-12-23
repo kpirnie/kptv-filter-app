@@ -63,9 +63,7 @@ $dt->table('kptv_stream_filters')
     ->editForm('Update a Filter', $formFields, class: 'uk-grid-small uk-grid');
 
 // Handle AJAX requests (before any HTML output)
-if (isset($_POST['action']) || isset($_GET['action'])) {
-    $dt->handleAjax();
-}
+\KPTV::handleDataTableAjax($dt);
 
 // pull in the header
 \KPTV::pull_header();

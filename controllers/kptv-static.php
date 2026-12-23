@@ -1615,6 +1615,67 @@ if (! class_exists('KPTV_Static')) {
         }
 
         /**
+         * Dispatch DataTables AJAX after checking record IDs.
+         */
+        public static function handleDataTableAjax(\KPT\DataTables $table): void
+        {
+            $action = $_POST['action'] ?? $_GET['action'] ?? null;
+            if ($action === null) {
+                return;
+            }
+
+            $validId = static fn (mixed $id): bool => (is_int($id) || is_string($id))
+                && filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false;
+
+            $valid = is_string($action);
+            if ($valid) {
+                $action = preg_replace('/[^a-zA-Z0-9_\-\.]/', '', trim($action));
+                $valid = match ($action) {
+                    'fetch_record' => $validId($_GET['id'] ?? $_POST['id'] ?? null),
+                    'edit_record', 'delete_record', 'inline_edit', 'grid_pin' => $validId($_POST['id'] ?? null),
+                    'action_callback' => $validId($_POST['row_id'] ?? null),
+                    'bulk_action', 'grid_order' => self::validTableRecordIds(
+                        $_POST[$action === 'bulk_action' ? 'selected_ids' : 'ids'] ?? null,
+                        $validId
+                    ),
+                    default => true,
+                };
+            }
+
+            if (!$valid) {
+                http_response_code(400);
+                header('Content-Type: application/json');
+                echo json_encode(['success' => false, 'message' => 'Invalid DataTables request or record ID.']);
+                exit;
+            }
+
+            $table->handleAjax();
+        }
+
+        /**
+         * Check each ID before DataTables converts the selection to integers.
+         */
+        private static function validTableRecordIds(mixed $input, callable $validId): bool
+        {
+            if (!is_string($input)) {
+                return false;
+            }
+
+            $ids = json_decode($input);
+            if (!is_array($ids) || count($ids) > 1000) {
+                return false;
+            }
+
+            foreach ($ids as $id) {
+                if (!$validId($id)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /**
          * Validate table name against allowlist to prevent SQL injection
          */
         public static function validateTableName(string $tableName): string

@@ -65,13 +65,6 @@ $targetId = null;
 if (in_array($dataTableAction, ['fetch_record', 'edit_record', 'inline_edit', 'delete_record'], true)) {
     $rawId = $dataTableAction === 'fetch_record' ? ($_GET['id'] ?? $_POST['id'] ?? null) : ($_POST['id'] ?? null);
     $targetId = filter_var($rawId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-
-    if ($targetId === false) {
-        http_response_code(400);
-        header('Content-Type: application/json');
-        echo json_encode(['success' => false, 'message' => 'A valid user ID is required.']);
-        exit;
-    }
 }
 
 $selfFields = ['u_role', 'u_active', 'locked_until'];
@@ -158,9 +151,7 @@ $dt->table('kptv_users')
     ->editForm('Edit a User', $editForm, class: 'uk-grid-small uk-grid');
 
 // Handle AJAX requests (before any HTML output)
-if (isset($_POST['action']) || isset($_GET['action'])) {
-    $dt->handleAjax();
-}
+\KPTV::handleDataTableAjax($dt);
 
 // pull in the header
 \KPTV::pull_header();
