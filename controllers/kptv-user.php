@@ -93,7 +93,7 @@ if (! class_exists('KPTV_User')) {
             $errors = [];
 
             // verify the captcha
-            if (!$this->verifyRecaptcha()) {
+            if (!$this->verifyRecaptcha('register')) {
                 $errors[] = 'reCAPTCHA verification failed. Please try again.';
             }
 
@@ -214,7 +214,7 @@ if (! class_exists('KPTV_User')) {
             $errors = [];
 
             // verify the captcha
-            if (!$this->verifyRecaptcha()) {
+            if (!$this->verifyRecaptcha('login')) {
                 $errors[] = 'reCAPTCHA verification failed. Please try again.';
             }
 
@@ -295,7 +295,7 @@ if (! class_exists('KPTV_User')) {
             $errors = [];
 
             // verify the captcha
-            if (!$this->verifyRecaptcha()) {
+            if (!$this->verifyRecaptcha('forgot_password')) {
                 $errors[] = 'reCAPTCHA verification failed. Please try again.';
             }
 
@@ -1167,10 +1167,10 @@ if (! class_exists('KPTV_User')) {
         /**
          * Verify reCAPTCHA response token against Google's API
          */
-        private function verifyRecaptcha(): bool
+        private function verifyRecaptcha(string $action): bool
         {
             $token = $_POST['g-recaptcha-response'] ?? '';
-            if (empty($token)) return false;
+            if (!is_string($token) || $token === '') return false;
 
             $secret = KPTV::get_setting('recaptcha')?->secretkey ?? '';
             if (empty($secret)) return false;
@@ -1188,7 +1188,14 @@ if (! class_exists('KPTV_User')) {
 
             $data = json_decode(\KPT\Curl::retrieveBody($rsp));
 
-            return ($data?->success === true && ($data?->score ?? 0) >= 0.5);
+            $expectedHost = parse_url(KPTV_URI, PHP_URL_HOST);
+            $hostname = $data?->hostname ?? null;
+
+            return $data?->success === true
+                && ($data?->score ?? 0) >= 0.5
+                && ($data?->action ?? '') === $action
+                && is_string($expectedHost) && $expectedHost !== ''
+                && is_string($hostname) && strcasecmp($hostname, $expectedHost) === 0;
         }
 
         /**
