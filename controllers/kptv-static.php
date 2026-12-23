@@ -701,40 +701,16 @@ if (! class_exists('KPTV_Static')) {
             // get the users ID
             $user_id = KPTV_User::get_current_user()->id;
 
-            // stream count sql
-            $stream_ct_qry = "SELECT 
-                COUNT(id) as total_streams,
-                SUM(CASE WHEN s_active = 1 AND s_type_id = 0 THEN 1 ELSE 0 END) as active_live,
-                SUM(CASE WHEN s_active = 1 AND s_type_id = 5 THEN 1 ELSE 0 END) as active_247,
-                SUM(CASE WHEN s_active = 1 AND s_type_id = 10 THEN 1 ELSE 0 END) as active_series,
-                SUM(CASE WHEN s_active = 1 AND s_type_id = 4 THEN 1 ELSE 0 END) as active_vod
-            FROM kptv_streams
-            WHERE u_id = ?";
-
-            // provider count sql
-            $provider_ct_qry = "SELECT 
-                sp.sp_name as provider_name,
-                COUNT(s.id) as total_streams,
-                SUM(CASE WHEN s.s_active = 1 AND s.s_type_id = 0 THEN 1 ELSE 0 END) as active_live,
-                SUM(CASE WHEN s.s_active = 1 AND s.s_type_id = 5 THEN 1 ELSE 0 END) as active_247,
-                SUM(CASE WHEN s.s_active = 1 AND s.s_type_id = 10 THEN 1 ELSE 0 END) as active_series,
-                SUM(CASE WHEN s.s_active = 1 AND s.s_type_id = 4 THEN 1 ELSE 0 END) as active_vod
-            FROM kptv_stream_providers sp
-            LEFT JOIN kptv_streams s ON sp.id = s.p_id AND s.u_id = ?
-            WHERE sp.u_id = ?
-            GROUP BY sp.id, sp.sp_name
-            ORDER BY sp.sp_priority, sp.sp_name;";
-
             // fire up the database class
             $db = new \KPT\Database(self::get_setting('database'));
 
-            // run the queries
-            $strm_ct = $db->query($stream_ct_qry)
+            $strm_ct = $db->query('CALL GetOwnedStreamCounts(?)')
                 ->bind([$user_id])
                 ->single()
                 ->fetch();
-            $prov_ct = $db->query($provider_ct_qry)
-                ->bind([$user_id, $user_id])
+            $prov_ct = $db->query('CALL GetOwnedProviderStreamCounts(?)')
+                ->bind([$user_id])
+                ->many()
                 ->fetch();
 
             // setup the return data
@@ -1496,7 +1472,7 @@ if (! class_exists('KPTV_Static')) {
             $db = new \KPT\Database($dbconf);
 
             // setup the recordset
-            $rs = $db->query("SELECT id, sp_name FROM kptv_stream_providers WHERE u_id = ?")
+            $rs = $db->query('CALL ListOwnedProviderNames(?)')
                 ->bind([$userId])
                 ->asArray()
                 ->fetch();
@@ -1525,29 +1501,12 @@ if (! class_exists('KPTV_Static')) {
         public static function getProvidersNames(int $userId): array
         {
 
-            // setup the return
+            $names = self::getProviders($userId);
             $ret = [];
-
-            $dbconf = self::get_setting('database') ?? (object)[];
-
-            // fire up the database class
-            $db = new \KPT\Database($dbconf);
-
-            // setup the recordset
-            $rs = $db->query("SELECT id, sp_name FROM kptv_stream_providers WHERE u_id = ?")
-                ->bind([$userId])
-                ->asArray()
-                ->fetch();
-
-            // loop the array, if it is an array
-            if (is_array($rs)) {
-                foreach ($rs as $rec) {
-                    // set the array items
-                    $ret[$rec['sp_name']] = $rec['sp_name'];
-                }
+            foreach ($names as $name) {
+                $ret[$name] = $name;
             }
 
-            // return them
             return $ret;
         }
 
@@ -1571,20 +1530,11 @@ if (! class_exists('KPTV_Static')) {
             // fire up the database class
             $db = new \KPT\Database($dbconf);
 
-            // other streams span every type, so only filter on the flag
-            if ($sOther === 1) {
-                $rs = $db->query("SELECT id, s_tvg_group FROM kptv_streams WHERE u_id = ? AND s_other = 1 GROUP BY s_tvg_group")
-                    ->bind([$userId])
-                    ->asArray()
-                    ->fetch();
-
-                // otherwise it's a typed stream
-            } else {
-                $rs = $db->query("SELECT id, s_tvg_group FROM kptv_streams WHERE u_id = ? AND (s_type_id = ? AND s_other = 0) GROUP BY s_tvg_group")
-                    ->bind([$userId, $sType])
-                    ->asArray()
-                    ->fetch();
-            }
+            $rs = $db->query('CALL ListOwnedStreamGroups(?, ?, ?)')
+                ->bind([$userId, $sType, (int)($sOther === 1)])
+                ->asArray()
+                ->many()
+                ->fetch();
 
             // loop the array, if it is an array
             if (is_array($rs)) {
