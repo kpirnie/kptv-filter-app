@@ -61,6 +61,7 @@ class SyncEngine
                 foreach ([0, 4, 5, 10] as $typeId) {
                     $kept = $stats['kept'][$typeId] ?? 0;
                     $drops = $stats['dropped'][$typeId] ?? [];
+                    $unmatched = $stats['unmatched_include'][$typeId] ?? 0;
                     arsort($drops);
 
                     $top = [];
@@ -72,8 +73,9 @@ class SyncEngine
                         "  type %d: %s kept, %s dropped%s\n",
                         $typeId,
                         number_format($kept),
-                        number_format(array_sum($drops)),
-                        empty($top) ? '' : ' (top: ' . implode(', ', $top) . ')'
+                        number_format(array_sum($drops) + $unmatched),
+                        (empty($top) ? '' : ' (top: ' . implode(', ', $top) . ')')
+                        . ($unmatched > 0 ? ' (' . number_format($unmatched) . ' matched no include filter)' : '')
                     );
                 }
             } else {

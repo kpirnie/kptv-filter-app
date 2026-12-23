@@ -14,6 +14,7 @@ class FilterManager
     private int $regexErrorCount = 0;
     private array $dropStats = [];
     private array $keptStats = [];
+    private array $unmatchedIncludeStats = [];
 
     public function __construct(
         private readonly KpDb $db
@@ -34,14 +35,31 @@ class FilterManager
 
     public function applyFilters(array $streams, array $filters): array
     {
-        if (empty($filters)) {
-            return $streams;
-        }
-
-        // Reset error count for this batch
-        $this->regexErrorCount = 0;
+        $this->clearCache();
         $this->dropStats = [];
         $this->keptStats = [];
+        $this->unmatchedIncludeStats = [];
+
+        $activeFilters = [];
+        foreach ($filters as $filter) {
+            $filter['sf_type_id'] = (int)$filter['sf_type_id'];
+            $type = $filter['sf_type_id'];
+            $pattern = $filter['sf_filter'];
+
+            if ($type !== 0 && trim($pattern) === '') {
+                continue;
+            }
+
+            if (in_array($type, [0, 2, 3, 4], true)) {
+                $validation = $this->validatePattern($pattern);
+                if (!$validation['valid']) {
+                    $this->regexErrorCount++;
+                    throw new \RuntimeException("Invalid regex in filter {$filter['id']}: {$validation['error']}");
+                }
+            }
+
+            $activeFilters[] = $filter;
+        }
 
         $filtered = [];
         $chunkSize = 1000;
@@ -49,7 +67,7 @@ class FilterManager
 
         foreach ($chunks as $chunk) {
             foreach ($chunk as $stream) {
-                if ($this->shouldIncludeStream($stream, $filters)) {
+                if ($this->shouldIncludeStream($stream, $activeFilters)) {
                     $typeId = (int)($stream['s_type_id'] ?? 0);
                     $this->keptStats[$typeId] = ($this->keptStats[$typeId] ?? 0) + 1;
                     $filtered[] = $stream;
@@ -62,10 +80,6 @@ class FilterManager
             gc_collect_cycles();
         }
 
-        if ($this->regexErrorCount > 0) {
-            echo "Warning: {$this->regexErrorCount} regex errors encountered during filtering\n";
-        }
-
         return $filtered;
     }
 
@@ -75,16 +89,8 @@ class FilterManager
         $uri = $stream['s_stream_uri'] ?? '';
         $group = $stream['s_tvg_group'] ?? '';
 
-        // Check if any include filters exist
         $hasIncludeFilter = false;
         $explicitlyIncluded = false;
-
-        foreach ($filters as $f) {
-            if ($f['sf_type_id'] === 0) {
-                $hasIncludeFilter = true;
-                break;
-            }
-        }
 
         // Process all filters
         foreach ($filters as $f) {
@@ -93,7 +99,8 @@ class FilterManager
 
             // Type 0: Always include (regex name)
             if ($filterType === 0) {
-                if ($this->matchesRegex($filterValue, $name, $f['id'])) {
+                $hasIncludeFilter = true;
+                if ($this->matchesRegex($filterValue, $name, (int)$f['id'])) {
                     $explicitlyIncluded = true;
                 }
             }
@@ -105,21 +112,21 @@ class FilterManager
 
             // Type 2: Exclude (regex name)
             if ($filterType === 2) {
-                if ($this->matchesRegex($filterValue, $name, $f['id'])) {
+                if ($this->matchesRegex($filterValue, $name, (int)$f['id'])) {
                     return $this->recordDrop($stream, (int)$f['id']);
                 }
             }
 
             // Type 3: Exclude (regex stream URI)
             if ($filterType === 3) {
-                if ($this->matchesRegex($filterValue, $uri, $f['id'])) {
+                if ($this->matchesRegex($filterValue, $uri, (int)$f['id'])) {
                     return $this->recordDrop($stream, (int)$f['id']);
                 }
             }
 
             // Type 4: Exclude (regex group)
             if ($filterType === 4) {
-                if ($this->matchesRegex($filterValue, $group, $f['id'])) {
+                if ($this->matchesRegex($filterValue, $group, (int)$f['id'])) {
                     return $this->recordDrop($stream, (int)$f['id']);
                 }
             }
@@ -127,6 +134,8 @@ class FilterManager
 
         // If there are include filters and stream wasn't explicitly included, exclude it
         if ($hasIncludeFilter && !$explicitlyIncluded) {
+            $typeId = (int)($stream['s_type_id'] ?? 0);
+            $this->unmatchedIncludeStats[$typeId] = ($this->unmatchedIncludeStats[$typeId] ?? 0) + 1;
             return false;
         }
 
@@ -151,44 +160,21 @@ class FilterManager
      */
     private function matchesRegex(string $pattern, string $subject, int $filterId): bool
     {
-        // Return false for empty patterns or subjects
-        if (empty($pattern) || empty($subject)) {
+        if ($subject === '') {
             return false;
         }
 
-        // Check cache first
-        $cacheKey = md5($pattern . '||' . $subject);
-        if (isset($this->regexCache[$cacheKey])) {
-            return $this->regexCache[$cacheKey];
+        if (isset($this->regexCache[$pattern][$subject])) {
+            return $this->regexCache[$pattern][$subject];
         }
 
-        try {
-            // Add delimiters if not present
-            $wrappedPattern = $this->wrapPattern($pattern);
-
-            // Suppress warnings and catch errors
-            $previousError = error_reporting(0);
-            $result = @preg_match($wrappedPattern, $subject);
-            error_reporting($previousError);
-
-            if ($result === false) {
-                // Pattern compilation failed
-                $error = preg_last_error_msg();
-                echo "Regex error in filter {$filterId}: {$error} - Pattern: {$pattern}\n";
-                $this->regexErrorCount++;
-                $this->regexCache[$cacheKey] = false;
-                return false;
-            }
-
-            $matched = $result === 1;
-            $this->regexCache[$cacheKey] = $matched;
-            return $matched;
-        } catch (\Exception $e) {
-            echo "Exception in filter {$filterId}: {$e->getMessage()} - Pattern: {$pattern}\n";
+        $result = @preg_match($this->wrapPattern($pattern), $subject);
+        if ($result === false) {
             $this->regexErrorCount++;
-            $this->regexCache[$cacheKey] = false;
-            return false;
+            throw new \RuntimeException("Regex error in filter {$filterId}: " . preg_last_error_msg());
         }
+
+        return $this->regexCache[$pattern][$subject] = $result === 1;
     }
 
     /**
@@ -201,19 +187,23 @@ class FilterManager
     {
         $pattern = trim($pattern);
 
-        // SQLite returns double-escaped backslashes that MySQL implicitly unescaped
-        // Only unescape if pattern contains \\ (double backslash sequences)
-        if (str_contains($pattern, '\\\\')) {
-            $pattern = stripslashes($pattern);
+        // choose a delimiter that leaves the stored PCRE escapes intact
+        foreach (['/', '~', '#', '%', '!', '@', "\x01"] as $delimiter) {
+            if (!str_contains($pattern, $delimiter)) {
+                return $delimiter . $pattern . $delimiter . 'iu';
+            }
         }
 
-        $body = str_replace('/', '\/', $pattern);
-        return '/' . $body . '/iu';
+        throw new \InvalidArgumentException('No available delimiter for regex pattern');
     }
 
     public function getFilterStats(): array
     {
-        return ['kept' => $this->keptStats, 'dropped' => $this->dropStats];
+        return [
+            'kept' => $this->keptStats,
+            'dropped' => $this->dropStats,
+            'unmatched_include' => $this->unmatchedIncludeStats,
+        ];
     }
 
     /**
@@ -244,11 +234,12 @@ class FilterManager
      */
     public function validatePattern(string $pattern): array
     {
+        if (trim($pattern) === '') {
+            return ['valid' => false, 'error' => 'Empty regex pattern'];
+        }
+
         try {
-            $wrappedPattern = $this->wrapPattern($pattern);
-            $previousError = error_reporting(0);
-            $result = @preg_match($wrappedPattern, '');
-            error_reporting($previousError);
+            $result = @preg_match($this->wrapPattern($pattern), '');
 
             if ($result === false) {
                 return [
