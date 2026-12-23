@@ -275,12 +275,22 @@ class IptvSyncApp
     }
 
 
-    public function runCleanup(): int
+    public function runCleanup(?int $userId, ?int $providerId): int
     {
-        echo "Running the global CleanupStreams procedure...\n";
-        $this->db->call_proc('CleanupStreams', fetch: false);
+        echo "Removing orphaned records...\n";
+        $result = $this->db->call_proc('CleanupStreamsScoped', [$userId, $providerId], fetch: true);
+        $counts = $result[0] ?? null;
+
+        if ($counts === null) {
+            throw new \RuntimeException('Cleanup did not return removal counts');
+        }
+
         echo str_repeat('=', 60) . "\n";
         echo "CLEANUP COMPLETE\n";
+        printf("Orphaned streams: %d\n", $counts['streams']);
+        printf("Orphaned episodes: %d\n", $counts['episodes']);
+        printf("Orphaned missing records: %d\n", $counts['missing']);
+        printf("Orphaned staging rows: %d\n", $counts['staging']);
         echo str_repeat('=', 60) . "\n\n";
         return 0;
     }
@@ -298,7 +308,7 @@ Actions:
   sync          Sync streams from providers (updates only s_orig_name and s_stream_uri)
   testmissing   Check for missing streams
   fixup         Run metadata fixup (propagates metadata across matching streams)
-  cleanup       Run the global CleanupStreams procedure
+  cleanup       Remove orphaned streams, episodes, missing records, and staging rows
   episodes      Fetch season/episode data for active series (Xtreme Codes only)
   regroup       Backfill s_tvg_group on existing streams from the provider
 
@@ -325,7 +335,7 @@ Examples:
   php kptv-sync.php testmissing --check-all
   php kptv-sync.php fixup
   php kptv-sync.php fixup --ignore logo,channel
-  php kptv-sync.php cleanup
+  php kptv-sync.php cleanup --provider-id 32
   php kptv-sync.php episodes
   php kptv-sync.php episodes --provider-id 32 --force
   php kptv-sync.php regroup
@@ -399,9 +409,6 @@ try {
     }
     $userId = $options['user-id'] ?? null;
     $providerId = $options['provider-id'] ?? null;
-    if ($action === 'cleanup' && ($userId !== null || $providerId !== null)) {
-        throw new \InvalidArgumentException('cleanup is global and does not accept user or provider filters');
-    }
     $force = isset($options['force']);
     $selectedModes = array_keys($options['sync-modes'] ?? []);
     if (count($selectedModes) > 1 || ($selectedModes && $action !== 'sync')) {
@@ -453,7 +460,7 @@ try {
         'episodes' => $app->runEpisodes($userId, $providerId),
         'testmissing' => $app->runTestMissing($userId, $providerId),
         'fixup' => $app->runFixup($userId, $providerId),
-        'cleanup' => $app->runCleanup(),
+        'cleanup' => $app->runCleanup($userId, $providerId),
         'regroup' => $app->runRegroup($userId, $providerId, $skipVod),
     });
 } catch (\Throwable $e) {
