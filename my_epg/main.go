@@ -20,7 +20,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"compress/gzip"
 	"encoding/xml"
 	"flag"
@@ -55,157 +54,226 @@ func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 // XMLTV streaming merge
 // ---------------------------------------------------------------------------
 
-// mergeEPGFiles streams all source files into a single XMLTV output file.
-// Deduplicates channels by ID and programmes by channel+start.
+const maxSourceBytes int64 = 512 << 20
+
+// mergeEPGFiles publishes an XMLTV document only after all selected passes succeed.
 func mergeEPGFiles(srcFiles []string, outPath string) error {
-	// Write to a temp file in the same directory for atomic rename
+	valid := make([]string, 0, len(srcFiles))
+	for _, src := range srcFiles {
+		if err := scanXMLTV(src, "", nil); err != nil {
+			log.Printf("Skipping invalid XMLTV source %s: %v", src, err)
+			continue
+		}
+		valid = append(valid, src)
+	}
+	if len(valid) == 0 {
+		return fmt.Errorf("no valid XMLTV sources")
+	}
+
 	dir := filepath.Dir(outPath)
 	tmp, err := os.CreateTemp(dir, "epg-merge-*.xml.tmp")
 	if err != nil {
 		return err
 	}
-	tmpPath := tmp.Name()
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
 
-	defer func() {
-		// Clean up temp file on failure
-		if _, err := os.Stat(tmpPath); err == nil {
-			os.Remove(tmpPath)
-		}
-	}()
-
-	seenChannels := make(map[string]struct{})
-	seenProgs := make(map[progKey]struct{})
-
-	// buffer output writes; the old per-element writes went straight to syscalls
 	w := bufio.NewWriterSize(tmp, 1<<20)
-
-	w.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
-	w.WriteString(`<tv generator-info-name="KPTV EPG Sync">` + "\n")
-
-	// Pass 1 — channels only (priority order: first file wins dedup)
-	log.Printf("Merge pass 1: channels")
-	for _, src := range srcFiles {
-		if err := streamElements(src, "channel", func(raw []byte, attrs map[string]string) error {
-			id := strings.ToLower(strings.TrimSpace(attrs["id"]))
-			if id == "" {
-				return nil
-			}
-			if _, ok := seenChannels[id]; ok {
-				return nil
-			}
-			seenChannels[id] = struct{}{}
-			w.WriteString("  ")
-			w.Write(raw)
-			w.WriteString("\n")
-			return nil
-		}); err != nil {
-			log.Printf("Warning: channel pass error in %s: %v", src, err)
-		}
+	if _, err := w.WriteString(xml.Header); err != nil {
+		return err
 	}
-
-	// Pass 2 — programmes only
-	log.Printf("Merge pass 2: programmes")
-	for _, src := range srcFiles {
-		if err := streamElements(src, "programme", func(raw []byte, attrs map[string]string) error {
-			ch := strings.ToLower(strings.TrimSpace(attrs["channel"]))
-			start := strings.TrimSpace(attrs["start"])
-			if ch == "" || start == "" {
-				return nil
-			}
-			// Only include programmes for channels we kept
-			if _, ok := seenChannels[ch]; !ok {
-				return nil
-			}
-			k := progKey{Channel: ch, Start: start}
-			if _, ok := seenProgs[k]; ok {
-				return nil
-			}
-			seenProgs[k] = struct{}{}
-			w.WriteString("  ")
-			w.Write(raw)
-			w.WriteString("\n")
-			return nil
-		}); err != nil {
-			log.Printf("Warning: programme pass error in %s: %v", src, err)
-		}
+	enc := xml.NewEncoder(w)
+	root := xml.StartElement{
+		Name: xml.Name{Local: "tv"},
+		Attr: []xml.Attr{{Name: xml.Name{Local: "generator-info-name"}, Value: "KPTV EPG Sync"}},
 	}
-
-	w.WriteString("</tv>\n")
-
-	// a buffered write error surfaces here; without this check a full disk
-	// would silently produce a truncated epg.xml
-	if err := w.Flush(); err != nil {
-		tmp.Close()
+	if err := enc.EncodeToken(root); err != nil {
 		return err
 	}
 
+	channels := make(map[string]string)
+	programmes := make(map[progKey]struct{})
+
+	for _, tag := range []string{"channel", "programme"} {
+		log.Printf("Merge pass: %s", tag)
+		for _, src := range valid {
+			err := scanXMLTV(src, tag, func(dec *xml.Decoder, start xml.StartElement) error {
+				switch tag {
+				case "channel":
+					id := strings.TrimSpace(attribute(start, "id"))
+					key := strings.ToLower(id)
+					if _, seen := channels[key]; id == "" || seen {
+						return dec.Skip()
+					}
+					channels[key] = id
+					setAttribute(start, "id", id)
+				case "programme":
+					channel := channels[strings.ToLower(strings.TrimSpace(attribute(start, "channel")))]
+					startTime := strings.Join(strings.Fields(attribute(start, "start")), " ")
+					key := progKey{Channel: channel, Start: startTime}
+					if _, seen := programmes[key]; channel == "" || startTime == "" || seen {
+						return dec.Skip()
+					}
+					programmes[key] = struct{}{}
+					setAttribute(start, "channel", channel)
+					setAttribute(start, "start", startTime)
+				}
+				if err := enc.EncodeToken(xml.CharData("\n  ")); err != nil {
+					return err
+				}
+				return copyElement(dec, enc, start)
+			})
+			if err != nil {
+				return fmt.Errorf("could not merge %s: %w", src, err)
+			}
+		}
+	}
+
+	if err := enc.EncodeToken(xml.CharData("\n")); err != nil {
+		return err
+	}
+	if err := enc.EncodeToken(root.End()); err != nil {
+		return err
+	}
+	if err := enc.Close(); err != nil {
+		return err
+	}
+	if err := w.WriteByte('\n'); err != nil {
+		return err
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+
+	// Match the parent's ownership where permitted and publish in one rename.
+	if fi, err := os.Stat(dir); err == nil {
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			_ = tmp.Chown(int(st.Uid), int(st.Gid))
+		}
+	}
+	if err := tmp.Chmod(0644); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
 
-	// match the parent directory's owner/group (best-effort; needs privilege if different)
-	if fi, err := os.Stat(dir); err == nil {
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			os.Chown(tmpPath, int(st.Uid), int(st.Gid))
-		}
-	}
-
-	// ensure the output is world-readable (CreateTemp defaults to 0600)
-	if err := os.Chmod(tmpPath, 0644); err != nil {
-		return err
-	}
-
-	if err := os.Rename(tmpPath, outPath); err != nil {
-		return err
-	}
-
-	return nil
+	return os.Rename(tmp.Name(), outPath)
 }
 
-// streamElements reads an XMLTV file and calls fn for each element matching tag.
-// raw is the element's original bytes sliced straight from the file; attrs are
-// its attributes. A decoder error is terminal for the file — the same error
-// repeats forever from Token(), so we stop and let the caller move on.
-func streamElements(path, tag string, fn func(raw []byte, attrs map[string]string) error) error {
-	data, err := os.ReadFile(path)
+// scanXMLTV checks for a single tv root and visits direct children of that root.
+func scanXMLTV(path, tag string, visit func(*xml.Decoder, xml.StartElement) error) error {
+	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
+	defer file.Close()
 
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	dec.Strict = false
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxSourceBytes {
+		return fmt.Errorf("source must be a regular XML file no larger than %d bytes", maxSourceBytes)
+	}
+
+	input := &io.LimitedReader{R: file, N: maxSourceBytes + 1}
+	reader := bufio.NewReader(input)
+	if prefix, err := reader.Peek(3); err == nil && string(prefix) == "\xef\xbb\xbf" {
+		_, _ = reader.Discard(3)
+	}
+	dec := xml.NewDecoder(reader)
+	var seenRoot, insideRoot bool
 
 	for {
-		// offset of the next token's first byte, captured before reading it
-		pos := dec.InputOffset()
-
-		tok, err := dec.Token()
+		token, err := dec.Token()
 		if err == io.EOF {
-			break
+			if !seenRoot || insideRoot {
+				return fmt.Errorf("missing or incomplete XMLTV root")
+			}
+			if input.N == 0 {
+				return fmt.Errorf("XMLTV source exceeded %d bytes", maxSourceBytes)
+			}
+			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("XML syntax error: %w", err)
+			return err
 		}
 
-		start, ok := tok.(xml.StartElement)
-		if !ok || start.Name.Local != tag {
-			continue
+		switch t := token.(type) {
+		case xml.StartElement:
+			if !insideRoot {
+				if seenRoot || t.Name != (xml.Name{Local: "tv"}) {
+					return fmt.Errorf("expected a single <tv> root")
+				}
+				seenRoot, insideRoot = true, true
+				continue
+			}
+
+			if t.Name == (xml.Name{Local: tag}) && visit != nil {
+				err = visit(dec, t)
+			} else {
+				err = dec.Skip()
+			}
+			if err != nil {
+				return err
+			}
+		case xml.EndElement:
+			insideRoot = false
+		case xml.CharData:
+			if strings.TrimSpace(string(t)) != "" {
+				return fmt.Errorf("unexpected text outside an XMLTV element")
+			}
+		}
+	}
+}
+
+func attribute(element xml.StartElement, name string) string {
+	for _, attr := range element.Attr {
+		if attr.Name == (xml.Name{Local: name}) {
+			return attr.Value
+		}
+	}
+	return ""
+}
+
+func setAttribute(element xml.StartElement, name, value string) {
+	for i := range element.Attr {
+		if element.Attr[i].Name == (xml.Name{Local: name}) {
+			element.Attr[i].Value = value
+			return
+		}
+	}
+}
+
+// copyElement streams a complete element through the XML encoder.
+func copyElement(dec *xml.Decoder, enc *xml.Encoder, start xml.StartElement) error {
+	if err := encodeStart(enc, start); err != nil {
+		return err
+	}
+
+	for depth := 1; depth > 0; {
+		token, err := dec.Token()
+		if err != nil {
+			return err
 		}
 
-		// Collect attributes
-		attrs := make(map[string]string, len(start.Attr))
-		for _, a := range start.Attr {
-			attrs[a.Name.Local] = a.Value
+		switch t := token.(type) {
+		case xml.StartElement:
+			depth++
+			err = encodeStart(enc, t)
+		case xml.EndElement:
+			depth--
+			err = enc.EncodeToken(t)
+		case xml.Directive:
+			return fmt.Errorf("unexpected XML directive in <%s>", start.Name.Local)
+		default:
+			err = enc.EncodeToken(token)
 		}
-
-		// skip to the matching end tag, then slice the original bytes —
-		// far cheaper than re-encoding tokens, and preserves them verbatim
-		if err := dec.Skip(); err != nil {
-			return fmt.Errorf("XML syntax error inside <%s>: %w", tag, err)
-		}
-		raw := bytes.TrimSpace(data[pos:dec.InputOffset()])
-
-		if err := fn(raw, attrs); err != nil {
+		if err != nil {
 			return err
 		}
 	}
@@ -213,11 +281,30 @@ func streamElements(path, tag string, fn func(raw []byte, attrs map[string]strin
 	return nil
 }
 
+func encodeStart(enc *xml.Encoder, start xml.StartElement) error {
+	// The encoder writes namespace declarations for expanded names.
+	attrs := start.Attr[:0]
+	for _, attr := range start.Attr {
+		if attr.Name.Space == "xmlns" || attr.Name == (xml.Name{Local: "xmlns"}) {
+			continue
+		}
+		attrs = append(attrs, attr)
+	}
+	start.Attr = attrs
+	return enc.EncodeToken(start)
+}
+
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	var (
 		inputPath  string
 		outputPath string
@@ -226,124 +313,132 @@ func main() {
 	)
 
 	flag.Var(&extraURLs, "extra-url", "Remote XMLTV URL to include (repeatable)")
-	flag.StringVar(&inputPath, "input", "", "Directory containing XMLTV files to merge (required)")
+	flag.StringVar(&inputPath, "input", "", "Directory containing local XMLTV files")
 	flag.StringVar(&outputPath, "output", "", "Output path for merged epg.xml (required)")
 	flag.StringVar(&userAgent, "user-agent", "", "Optional User-Agent header for remote downloads")
 	flag.Parse()
 
-	if inputPath == "" {
-		log.Fatal("--input is required")
-	}
 	if outputPath == "" {
-		log.Fatal("--output is required")
+		return fmt.Errorf("--output is required")
 	}
-
-	// Collect all .xml files from the input directory
-	entries, err := os.ReadDir(inputPath)
-	if err != nil {
-		log.Fatalf("Failed to read input directory: %v", err)
+	if inputPath == "" && len(extraURLs) == 0 {
+		return fmt.Errorf("--input or --extra-url is required")
 	}
 
 	var srcFiles []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if strings.EqualFold(filepath.Ext(name), ".xml") {
-			srcFiles = append(srcFiles, filepath.Join(inputPath, name))
-		}
-	}
-
-	if len(srcFiles) == 0 {
-		log.Fatalf("No .xml files found in %s", inputPath)
-	}
-
-	log.Printf("Found %d XML file(s) in %s", len(srcFiles), inputPath)
-	for _, f := range srcFiles {
-		log.Printf("  %s", f)
-	}
-
-	for _, u := range extraURLs {
-		path, err := downloadToTemp(u, filepath.Dir(outputPath), userAgent)
+	if inputPath != "" {
+		entries, err := os.ReadDir(inputPath)
 		if err != nil {
-			log.Printf("Warning: failed to download %s: %v", u, err)
+			return fmt.Errorf("could not read input directory: %w", err)
+		}
+		out, err := filepath.Abs(outputPath)
+		if err != nil {
+			return err
+		}
+		outputInfo, _ := os.Stat(out)
+
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".xml") {
+				continue
+			}
+
+			path, err := filepath.Abs(filepath.Join(inputPath, entry.Name()))
+			if err != nil {
+				return err
+			}
+			info, err := os.Stat(path)
+			if path == out || (err == nil && outputInfo != nil && os.SameFile(info, outputInfo)) {
+				continue
+			}
+			srcFiles = append(srcFiles, path)
+		}
+	}
+
+	for i, url := range extraURLs {
+		path, err := downloadToTemp(url, filepath.Dir(outputPath), userAgent)
+		if err != nil {
+			log.Printf("Warning: remote source %d failed: %v", i+1, err)
 			continue
 		}
 		defer os.Remove(path)
 		srcFiles = append(srcFiles, path)
-		log.Printf("  (remote) %s", u)
 	}
 
 	start := time.Now()
 	log.Printf("Merging %d source file(s)...", len(srcFiles))
 
 	if err := mergeEPGFiles(srcFiles, outputPath); err != nil {
-		log.Fatalf("Merge failed: %v", err)
+		return fmt.Errorf("merge failed: %w", err)
 	}
 
 	log.Printf("Done in %.1fs — EPG written to %s", time.Since(start).Seconds(), outputPath)
+	return nil
 }
 
 // downloadToTemp fetches a remote XMLTV URL to a temp file and returns the path.
 func downloadToTemp(url, dir, userAgent string) (string, error) {
 	client := &http.Client{Timeout: 5 * time.Minute}
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("invalid remote XMLTV URL")
 	}
 	if userAgent != "" {
 		req.Header.Set("User-Agent", userAgent)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("remote XMLTV request failed")
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("HTTP %d for %s", resp.StatusCode, url)
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	if resp.ContentLength > maxSourceBytes {
+		return "", fmt.Errorf("download exceeds %d bytes", maxSourceBytes)
 	}
 
 	tmp, err := os.CreateTemp(dir, "epg-extra-*.xml")
 	if err != nil {
 		return "", err
 	}
+	keep := false
+	defer func() {
+		_ = tmp.Close()
+		if !keep {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
 
-	// some sources serve a gzipped body without Content-Encoding, so the
-	// transport hands it back raw — sniff the magic bytes and decompress
-	var src io.Reader
-	br := bufio.NewReader(resp.Body)
+	// Some sources send gzip without a Content-Encoding header.
+	limited := &io.LimitedReader{R: resp.Body, N: maxSourceBytes + 1}
+	br := bufio.NewReader(limited)
+	var src io.Reader = br
 	gzipped := false
 	if magic, err := br.Peek(2); err == nil && magic[0] == 0x1f && magic[1] == 0x8b {
 		gz, err := gzip.NewReader(br)
 		if err != nil {
-			tmp.Close()
-			os.Remove(tmp.Name())
 			return "", err
 		}
 		defer gz.Close()
 		src = gz
 		gzipped = true
-	} else {
-		src = br
 	}
 
-	n, err := io.Copy(tmp, src)
+	n, err := io.Copy(tmp, io.LimitReader(src, maxSourceBytes+1))
 	if err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
+		return "", err
+	}
+	if n > maxSourceBytes || limited.N == 0 {
+		return "", fmt.Errorf("download exceeds %d bytes", maxSourceBytes)
+	}
+	if !gzipped && resp.ContentLength >= 0 && n != resp.ContentLength {
+		return "", fmt.Errorf("truncated download: got %d of %d bytes", n, resp.ContentLength)
+	}
+	if err := tmp.Close(); err != nil {
 		return "", err
 	}
 
-	// a clean early close from the server passes io.Copy but leaves a
-	// truncated file — that's what triggered the parse-loop incident
-	if !gzipped && resp.ContentLength >= 0 && n != resp.ContentLength {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return "", fmt.Errorf("truncated download: got %d of %d bytes", n, resp.ContentLength)
-	}
-
-	tmp.Close()
+	keep = true
 	return tmp.Name(), nil
 }
