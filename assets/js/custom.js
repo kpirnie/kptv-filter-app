@@ -25,26 +25,15 @@ if (typeof window.fetch !== "undefined" && csrfToken) {
   window.fetch = function (input, init = {}) {
     const method = (init.method || "GET").toUpperCase();
     if (method === "POST") {
-      init.headers = init.headers || {};
-      if (init.headers instanceof Headers) {
+      init.headers = new Headers(init.headers);
+      init.headers.set("X-Requested-With", "XMLHttpRequest");
+      if (!init.headers.has("X-KPT-DataTables-Token")) {
         if (!init.headers.has("X-CSRF-TOKEN")) {
           init.headers.set("X-CSRF-TOKEN", csrfToken);
         }
-        init.headers.set("X-Requested-With", "XMLHttpRequest");
-      } else {
-        // leave an existing csrf header alone (kp-datatables sends its own)
-        const hasCsrf = Object.keys(init.headers).some(
-          (k) => k.toLowerCase() === "x-csrf-token",
-        );
-        if (!hasCsrf) {
-          init.headers["X-CSRF-TOKEN"] = csrfToken;
+        if (init.body instanceof FormData) {
+          init.body.append("csrf", csrfToken);
         }
-        init.headers["X-Requested-With"] = "XMLHttpRequest";
-      }
-
-      // also inject into FormData body if present
-      if (init.body instanceof FormData) {
-        init.body.append("csrf", csrfToken);
       }
     }
     return _fetch.call(this, input, init);
