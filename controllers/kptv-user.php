@@ -33,6 +33,9 @@ if (! class_exists('KPTV_User')) {
          */
         private const HASH_ALGO = PASSWORD_ARGON2ID;
 
+        // keep password verification work for unknown or inactive accounts
+        private const DUMMY_PASSWORD_HASH = '$argon2id$v=19$m=65536,t=4,p=2$dVlNd3doLnpDYi9JVHFieQ$tQHEFLbEYUKsEHH5DBCIYpR2MVWSwSZpCJJecwz/7Kw';
+
         /**
          * Hashing configuration options
          * Memory: 64MB, Iterations: 4, Threads: 2
@@ -211,9 +214,9 @@ if (! class_exists('KPTV_User')) {
             $errors = [];
 
             // verify the captcha
-            /*if (!$this->verifyRecaptcha()) {
+            if (!$this->verifyRecaptcha()) {
                 $errors[] = 'reCAPTCHA verification failed. Please try again.';
-            }*/
+            }
 
             // hold our variables
             $username = \KPT\Sanitize::username($_POST['frmUsername'] ?? '');
@@ -430,7 +433,8 @@ if (! class_exists('KPTV_User')) {
                 if (!$userId || !is_numeric($userId) || empty($sessionToken)) return false;
 
                 $db   = new self();
-                $user = $db->query('SELECT id, u_name, u_email, u_role, u_fname, u_lname FROM kptv_users WHERE id = ? AND u_active = 1 AND session_token = ?')
+                $user = $db->query('SELECT id, u_name, u_email, u_role, u_fname, u_lname FROM kptv_users WHERE id = ? AND u_active = 1 AND session_token = ?
+                    AND last_login >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ' . self::COOKIE_LIFETIME . ' SECOND)')
                     ->bind([$userId, $sessionToken])
                     ->single()
                     ->fetch();
@@ -735,44 +739,43 @@ if (! class_exists('KPTV_User')) {
         private function authenticateUser(string $username, string $password): void
         {
 
-            // get the user record
-            $user = $this->query('SELECT id, u_pass, u_email, u_role, locked_until FROM kptv_users WHERE u_name = ?')
+            $user = $this->query('SELECT id, u_pass, locked_until > CURRENT_TIMESTAMP AS is_locked
+                    FROM kptv_users WHERE u_name = ? AND u_active = 1')
                 ->bind([$username])
                 ->single()
                 ->fetch();
 
-            // make sure it exists
-            if (!$user || !is_object($user)) {
-                throw new Exception("User not found: $username");
+            $currentHash = $user->u_pass ?? self::DUMMY_PASSWORD_HASH;
+            $passwordMatches = password_verify($password, $currentHash);
+
+            if (!$user || $user->is_locked || !$passwordMatches) {
+                if ($user && !$user->is_locked) {
+                    $this->incrementLoginAttempts((int)$user->id, $currentHash);
+                }
+                throw new Exception('Invalid username or password.');
             }
 
-            // Check if account is temporarily locked
-            if ($user->locked_until && strtotime($user->locked_until) > time()) {
-                throw new Exception("Account is temporarily locked. Please try again later.");
-            }
-
-            // Verify password directly against hash - NO DECRYPTION
-            if (!password_verify($password, $user->u_pass)) {
-                $this->incrementLoginAttempts($user->id);
-                throw new Exception("Invalid username or password");
-            }
-
-            // Reset failed attempts on successful login
-            $this->query('UPDATE kptv_users SET login_attempts = 0, locked_until = NULL, last_login = CURRENT_TIMESTAMP WHERE id = ?')
-                ->bind([$user->id])
-                ->execute();
-
-            // rehash the password on every login
-            $this->rehash_password($user->id, $password);
+            $passwordHash = password_needs_rehash($currentHash, self::HASH_ALGO, self::HASH_OPTIONS)
+                ? self::hashPassword($password)
+                : $currentHash;
 
             // regenerate session ID to prevent fixation attacks
-            \KPT\Session::regenerate(true);
+            if (!\KPT\Session::regenerate(true)) {
+                throw new Exception('Could not start your session.');
+            }
 
-            // generate a session token and store it
+            // issue the session only if the verified credentials and access are still current
             $sessionToken = \KPT\Crypto::generateToken(48);
-            $this->query('UPDATE kptv_users SET session_token = ?, login_attempts = 0, locked_until = NULL, last_login = CURRENT_TIMESTAMP WHERE id = ?')
-                ->bind([$sessionToken, $user->id])
+            $result = $this->query('UPDATE kptv_users
+                    SET u_pass = ?, session_token = ?, login_attempts = 0, locked_until = NULL, last_login = CURRENT_TIMESTAMP
+                    WHERE id = ? AND u_active = 1 AND BINARY u_pass = BINARY ?
+                        AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)')
+                ->bind([$passwordHash, $sessionToken, $user->id, $currentHash])
                 ->execute();
+
+            if ($result !== 1) {
+                throw new Exception('Invalid username or password.');
+            }
 
             // encrypt both user ID and session token together
             $payload = base64_encode(KPTV::encrypt($user->id . '|' . $sessionToken));
@@ -796,21 +799,20 @@ if (! class_exists('KPTV_User')) {
          * Increment failed login attempts and lock account if threshold reached
          * 
          * @param int $userId
+         * @param string $currentHash The credential checked by this attempt
          * @return void
          */
-        private function incrementLoginAttempts(int $userId): void
+        private function incrementLoginAttempts(int $userId, string $currentHash): void
         {
-            $lockUntil = gmdate('Y-m-d H:i:s', time() + self::LOCKOUT_TIME);
-
-            $this->query(
-                'UPDATE kptv_users SET 
-                    login_attempts = login_attempts + 1,
-                    locked_until = CASE 
-                        WHEN login_attempts + 1 >= ? THEN ?
-                        ELSE locked_until 
-                    END
-                WHERE id = ?'
-            )->bind([self::MAX_LOGIN_ATTEMPTS, $lockUntil, $userId])
+            $this->query('UPDATE kptv_users
+                    SET locked_until = CASE
+                        WHEN login_attempts + 1 >= ? THEN DATE_ADD(CURRENT_TIMESTAMP, INTERVAL ' . self::LOCKOUT_TIME . ' SECOND)
+                        ELSE locked_until
+                    END,
+                    login_attempts = LEAST(login_attempts + 1, ?)
+                    WHERE id = ? AND u_active = 1 AND BINARY u_pass = BINARY ?
+                        AND (locked_until IS NULL OR locked_until <= CURRENT_TIMESTAMP)')
+                ->bind([self::MAX_LOGIN_ATTEMPTS, self::MAX_LOGIN_ATTEMPTS, $userId, $currentHash])
                 ->execute();
         }
 
@@ -829,7 +831,7 @@ if (! class_exists('KPTV_User')) {
             // Hash password directly - NO ENCRYPTION
             $passwordHash = password_hash($newPassword, self::HASH_ALGO, self::HASH_OPTIONS);
 
-            $success = $this->query('UPDATE kptv_users SET u_pass = ?, login_attempts = 0, locked_until = NULL WHERE u_name = ? AND u_email = ?')
+            $success = $this->query('UPDATE kptv_users SET u_pass = ?, session_token = NULL, login_attempts = 0, locked_until = NULL WHERE u_name = ? AND u_email = ?')
                 ->bind([$passwordHash, $username, $email])
                 ->execute();
 
@@ -875,35 +877,13 @@ if (! class_exists('KPTV_User')) {
             // Hash password directly - NO ENCRYPTION
             $passwordHash = password_hash($newPassword, self::HASH_ALGO, self::HASH_OPTIONS);
 
-            $success = $this->query('UPDATE kptv_users SET u_pass = ?, u_updated = CURRENT_TIMESTAMP WHERE id = ?')
+            $success = $this->query('UPDATE kptv_users SET u_pass = ?, session_token = NULL, login_attempts = 0, locked_until = NULL, u_updated = CURRENT_TIMESTAMP WHERE id = ?')
                 ->bind([$passwordHash, $userId])
                 ->execute();
 
             if (!$success) {
                 throw new Exception("Failed to update password for user ID: $userId");
             }
-        }
-
-        /**
-         * Rehash user password with current algorithm
-         * 
-         * Automatically updates password hash if:
-         * - Default hashing algorithm changes
-         * - Hashing options change
-         * - Password needs rehashing for security
-         * 
-         * @param int $userId
-         * @param string $password
-         * @return void
-         */
-        private function rehash_password(int $userId, string $password): void
-        {
-            // Hash password directly - NO ENCRYPTION
-            $passwordHash = password_hash($password, self::HASH_ALGO, self::HASH_OPTIONS);
-
-            $this->query('UPDATE kptv_users SET u_pass = ?, u_updated = CURRENT_TIMESTAMP WHERE id = ?')
-                ->bind([$passwordHash, $userId])
-                ->execute();
         }
 
         /**
@@ -947,8 +927,8 @@ if (! class_exists('KPTV_User')) {
                     $decrypted = KPTV::decrypt(base64_decode($_COOKIE[self::COOKIE_NAME]));
                     $parts     = explode('|', $decrypted, 2);
                     if (count($parts) === 2 && is_numeric($parts[0])) {
-                        $this->query('UPDATE kptv_users SET session_token = NULL WHERE id = ?')
-                            ->bind([$parts[0]])
+                        $this->query('UPDATE kptv_users SET session_token = NULL WHERE id = ? AND session_token = ?')
+                            ->bind([$parts[0], $parts[1]])
                             ->execute();
                     }
                 } catch (Exception $e) {
