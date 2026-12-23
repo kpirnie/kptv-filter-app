@@ -399,17 +399,18 @@ if (! class_exists('KPTV_User')) {
             $newPass1 = $_POST['frmNewPassword1'] ?? '';
             $newPass2 = $_POST['frmNewPassword2'] ?? '';
 
-            // Validate current password matches stored hash
-            if (!\KPT\Validate::passwordStrength($currentPass)) {
+            // Validate the current password and keep the verified hash for the guarded update.
+            $currentHash = null;
+            if (!is_string($currentPass) || !\KPT\Validate::passwordStrength($currentPass)) {
                 $errors[] = 'The current password you typed is not valid.';
-            } elseif (!$this->verifyCurrentPassword($user->id, $currentPass)) {
+            } elseif (($currentHash = $this->verifiedCurrentPasswordHash((int)$user->id, $currentPass)) === null) {
                 $errors[] = 'Your current password does not match what we have in our system.';
             }
 
-            // Validate new password meets requirements and matches confirmation
-            if (!\KPT\Validate::passwordStrength($newPass1)) {
+            // Validate new password meets requirements and matches confirmation.
+            if (!is_string($newPass1) || !\KPT\Validate::passwordStrength($newPass1)) {
                 $errors[] = 'The new password you typed is not valid.';
-            } elseif (!\KPT\Validate::confirmed($newPass1, $newPass2)) {
+            } elseif (!is_string($newPass2) || !\KPT\Validate::confirmed($newPass1, $newPass2)) {
                 $errors[] = 'Your new passwords do not match each other.';
             }
 
@@ -419,18 +420,20 @@ if (! class_exists('KPTV_User')) {
             }
 
             try {
-                $this->updatePassword($user->id, $newPass1);
-                $this->sendPasswordChangeNotification($user->email);
-
-                KPTV::message_with_redirect(
-                    '/',
-                    'success',
-                    'Your password has successfully been changed.'
-                );
-            } catch (Exception $e) {
-                \KPT\Logger::error('Password change failed', ['message' => $e->getMessage()]);
-                $this->processErrors(["Password change failed: " . $e->getMessage()]);
+                $this->updatePassword((int)$user->id, $currentHash, $newPass1);
+            } catch (\Throwable $error) {
+                \KPT\Logger::error('Password change failed', ['user_id' => $user->id]);
+                $this->processErrors(['Could not change your password. Please sign in again and retry.']);
+                return;
             }
+
+            try {
+                $this->sendPasswordChangeNotification($user->email);
+            } catch (\Throwable $error) {
+                \KPT\Logger::error('Password change notification failed', ['user_id' => $user->id]);
+            }
+
+            KPTV::message_with_redirect('/', 'success', 'Your password has successfully been changed.');
         }
 
         /**
@@ -797,47 +800,31 @@ if (! class_exists('KPTV_User')) {
         }
 
         /**
-         * Verify current password matches stored hash
-         * 
-         * @param int $userId
-         * @param string $password
-         * @return bool True if password matches
+         * Return the verified current password hash for a guarded update.
          */
-        private function verifyCurrentPassword(int $userId, string $password): bool
+        private function verifiedCurrentPasswordHash(int $userId, string $password): ?string
         {
-            $result = $this->query('SELECT u_pass FROM kptv_users WHERE id = ?')
+            $result = $this->query('SELECT u_pass FROM kptv_users WHERE id = ? AND u_active = 1')
                 ->bind([$userId])
                 ->single()
                 ->fetch();
 
-            if (!$result) {
-                return false;
-            }
-
-            // Verify password directly - NO DECRYPTION
-            return password_verify($password, $result->u_pass);
+            return $result && password_verify($password, $result->u_pass) ? $result->u_pass : null;
         }
 
         /**
-         * Update user password in database
-         * 
-         * @param int $userId
-         * @param string $newPassword
-         * @return void
-         * @throws Exception On update failure
+         * Change the password only if the verified credential is still current.
          */
-        private function updatePassword(int $userId, string $newPassword): void
+        private function updatePassword(int $userId, string $currentHash, string $newPassword): void
         {
-            // Hash password directly - NO ENCRYPTION
-            $passwordHash = password_hash($newPassword, self::HASH_ALGO, self::HASH_OPTIONS);
-
-            $success = $this->query('UPDATE kptv_users SET u_pass = ?, session_token = NULL, password_reset_hash = NULL,
-                    password_reset_expires = NULL, login_attempts = 0, locked_until = NULL, u_updated = CURRENT_TIMESTAMP WHERE id = ?')
-                ->bind([$passwordHash, $userId])
+            $changed = $this->query('UPDATE kptv_users SET u_pass = ?, session_token = NULL, password_reset_hash = NULL,
+                    password_reset_expires = NULL, login_attempts = 0, locked_until = NULL, u_updated = CURRENT_TIMESTAMP
+                    WHERE id = ? AND u_active = 1 AND BINARY u_pass = BINARY ?')
+                ->bind([self::hashPassword($newPassword), $userId, $currentHash])
                 ->execute();
 
-            if (!$success) {
-                throw new Exception("Failed to update password for user ID: $userId");
+            if ($changed !== 1) {
+                throw new Exception('The account credential changed before the update.');
             }
         }
 
