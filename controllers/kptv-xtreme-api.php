@@ -175,15 +175,18 @@ if (! class_exists('KPTV_Xtream_API')) {
         private function getUserInfo(): void
         {
 
+            $origin = parse_url(KPTV_URI);
+            $protocol = $origin['scheme'] ?? 'https';
+            $port = (string)($origin['port'] ?? ($protocol === 'https' ? 443 : 80));
+            $now = time();
             $serverInfo = [
                 'url' => rtrim(KPTV_URI, '/'),
-                'port' => '443',
-                'https_port' => '443',
-                'server_protocol' => 'https',
-                'rtmp_port' => '1935',
-                'timezone' => 'America/New_York',
-                'timestamp_now' => time(),
-                'time_now' => date('Y-m-d H:i:s'),
+                'port' => $port,
+                'https_port' => $protocol === 'https' ? $port : null,
+                'server_protocol' => $protocol,
+                'timezone' => date_default_timezone_get(),
+                'timestamp_now' => $now,
+                'time_now' => date('Y-m-d H:i:s', $now),
             ];
 
             $userInfo = [
@@ -195,7 +198,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                 'exp_date' => null,
                 'is_trial' => '0',
                 'created_at' => strtotime($this->userRecord->u_created ?? '') ?: 0,
-                'allowed_output_formats' => ['m3u8', 'ts', 'rtmp'],
+                'allowed_output_formats' => ['m3u8', 'ts'],
             ];
 
             $this->sendSuccess([
@@ -826,14 +829,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                 ->single()
                 ->fetch();
 
-            if (!$result || empty($result->s_stream_uri)) {
-                http_response_code(404);
-                die('Stream not found');
-            }
-
-            // Redirect to actual stream URL
-            header('Location: ' . $result->s_stream_uri, true, 302);
-            exit;
+            $this->sendPlaybackRedirect($result->s_stream_uri ?? '', 'Stream not found');
         }
 
         /**
@@ -862,13 +858,20 @@ if (! class_exists('KPTV_Xtream_API')) {
                 ->single()
                 ->fetch();
 
-            if (!$result || empty($result->se_stream_uri)) {
+            $this->sendPlaybackRedirect($result->se_stream_uri ?? '', 'Episode not found');
+        }
+
+        private function sendPlaybackRedirect(string $url, string $notFound): never
+        {
+            $parts = parse_url($url);
+            $schemes = ['http', 'https', 'rtmp', 'rtmps', 'rmmps', 'rtsp', 'srt'];
+            if (!isset($parts['scheme'], $parts['host']) || !in_array(strtolower($parts['scheme']), $schemes, true)
+                || str_contains($url, '\\') || preg_match('/[\x00-\x20\x7f]|\xc2[\x80-\x9f]|\xe2\x80[\xa8\xa9]/', $url)) {
                 http_response_code(404);
-                die('Episode not found');
+                exit($notFound);
             }
 
-            // Redirect to actual episode URL
-            header('Location: ' . $result->se_stream_uri, true, 302);
+            header('Location: ' . $url, true, 302);
             exit;
         }
 
