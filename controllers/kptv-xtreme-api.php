@@ -98,6 +98,7 @@ if (! class_exists('KPTV_Xtream_API')) {
         private function authenticateUser(?string $routeUsername = null, ?string $routePassword = null): bool
         {
             header('Cache-Control: private, no-store');
+            header('Referrer-Policy: no-referrer');
 
             $username = $routeUsername ?? $_GET['username'] ?? $_POST['username'] ?? '';
             $password = $routePassword ?? $_GET['password'] ?? $_POST['password'] ?? '';

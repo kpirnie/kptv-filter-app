@@ -238,6 +238,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
             header('Content-Type: application/mpegurl');
             header('Content-Disposition: attachment; filename="' . $which . '.m3u8"');
             header('Cache-Control: private, no-store');
+            header('Referrer-Policy: no-referrer');
             header_remove('Expires');
             header_remove('Set-Cookie');
 
@@ -246,11 +247,9 @@ if (! class_exists('KPTV_Stream_Playlists')) {
             $seen = [];
             foreach ($records ?: [] as $rec) {
                 $stream = (string)$rec->Stream;
-                if (isset($seen[$stream]) || !preg_match('~\A[a-z][a-z0-9+.-]*://[^\x00-\x20\x7f]+\z~i', $stream)) {
+                if ($stream !== $this->playlistLine($stream) || !preg_match('~\A[a-z][a-z0-9+.-]*://[^\x00-\x20\x7f]+\z~i', $stream)) {
                     continue;
                 }
-
-                $seen[$stream] = true;
 
                 $type = (int)$rec->StreamType;
                 $group = $rec->TvgGroup ?? match ($type) {
@@ -260,6 +259,12 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     10 => 'Series',
                     default => 'other',
                 };
+                $entry = serialize([$type, $stream, $rec->TvgID, $rec->TvgName, $rec->TvgChNo, $group]);
+                if (isset($seen[$entry])) {
+                    continue;
+                }
+                $seen[$entry] = true;
+
                 $logo = $this->logo && $type === 0 ? \KPTV::getLogoFromName($rec->TvgName) : null;
                 $attributes = [
                     'tvg-name' => $rec->TvgName,
@@ -276,7 +281,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
 
                 $extinf = '#EXTINF:-1';
                 foreach ($attributes as $name => $value) {
-                    $value = str_replace('"', "'", $this->playlistLine((string)$value));
+                    $value = strtr($this->playlistLine((string)$value), ['\\' => '\\\\', '"' => "'"]);
                     $extinf .= sprintf(' %s="%s"', $name, $value);
                 }
 
@@ -289,7 +294,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
 
         private function playlistLine(string $value): string
         {
-            return preg_replace('/[\x00-\x1f\x7f]/', ' ', $value);
+            return preg_replace('/[\x00-\x1f\x7f]|\xc2[\x80-\x9f]|\xe2\x80[\xa8\xa9]/', ' ', $value);
         }
 
         /**
@@ -305,6 +310,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
             http_response_code($status);
             header('Content-Type: application/mpegurl');
             header('Cache-Control: private, no-store');
+            header('Referrer-Policy: no-referrer');
             header_remove('Expires');
 
             // Output minimal M3U with error
