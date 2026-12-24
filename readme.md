@@ -128,7 +128,7 @@ mariadb --user=admin --password kptv < assets/schema.sql
 mariadb --user=admin --password kptv < assets/routine.sql
 ```
 
-Use the database name configured in `config.json`. The application account needs the table privileges used by the app and `EXECUTE` on the routines, which run with invoker privileges. The shared DataTables library still performs dynamic filtering, sorting, and CRUD under those table privileges.
+Use the database name configured in `config.json`. Import with an account that can create routines and triggers. The application account needs the table privileges used by the app and `EXECUTE` on the routines, which run with invoker privileges. The shared DataTables library still performs dynamic filtering, sorting, and CRUD under those table privileges.
 
 `schema.sql` drops and recreates the tables. Use it only for a fresh installation. For an existing installation, back up the database, apply any required table changes separately, then install the updated routines and verify the application account’s grants.
 

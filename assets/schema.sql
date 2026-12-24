@@ -148,17 +148,6 @@ CREATE TABLE `kptv_users` (
   `password_reset_expires` datetime DEFAULT NULL,
   `activation_expires` datetime DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
-DROP TRIGGER IF EXISTS `ClearAccountActivation`;
-DELIMITER $$
-CREATE TRIGGER `ClearAccountActivation` BEFORE UPDATE ON `kptv_users` FOR EACH ROW BEGIN
-    IF (OLD.`u_active` = 0 AND NEW.`u_active` = 1)
-        OR BINARY OLD.`u_email` <> BINARY NEW.`u_email` THEN
-        SET NEW.`activation_expires` = NULL, NEW.`u_hash` = '';
-    END IF;
-END
-$$
-DELIMITER ;
-
 
 ALTER TABLE `kptv_request_rate_windows`
   ADD PRIMARY KEY (`scope`,`client_hash`),

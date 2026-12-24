@@ -1149,6 +1149,22 @@ BEGIN
     SELECT ROW_COUNT() AS affected;
 END$$
 
+DROP TRIGGER IF EXISTS `ClearAccountActivation`$$
+CREATE TRIGGER `ClearAccountActivation` BEFORE UPDATE ON `kptv_users` FOR EACH ROW
+BEGIN
+    IF (OLD.u_active = 0 AND NEW.u_active = 1) OR BINARY OLD.u_email <> BINARY NEW.u_email THEN
+        SET NEW.activation_expires = NULL, NEW.u_hash = '';
+    END IF;
+
+    IF (OLD.u_active = 1 AND NEW.u_active = 0) OR BINARY OLD.u_email <> BINARY NEW.u_email THEN
+        SET NEW.password_reset_hash = NULL, NEW.password_reset_expires = NULL;
+    END IF;
+
+    IF OLD.u_active = 1 AND NEW.u_active = 0 THEN
+        SET NEW.session_token = NULL;
+    END IF;
+END$$
+
 DELIMITER ;
 
 /*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
