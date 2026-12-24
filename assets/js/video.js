@@ -19,13 +19,20 @@ class MultiFormatPlayer {
      */
     async play(url, options = {}) {
         this.cleanup();
+        const source = this.mediaUrl(url);
+        if (!source || !["http:", "https:"].includes(source.protocol)) {
+            this.hideLoadingModal();
+            this.showFallbackModal(url, 'unknown');
+            return;
+        }
+
         const playback = new AbortController();
         this.playback = playback;
         this.showLoadingModal();
 
         const useProxy = options.useProxy !== false;
-        const streamUrl = useProxy ? this.getProxiedUrl(url) : url;
-        const streamType = this.detectStreamType(url);
+        const streamUrl = useProxy ? this.getProxiedUrl(source.href) : source.href;
+        const streamType = this.detectStreamType(source.href);
         const signal = playback.signal;
         const hls = () => this.tryHLS(streamUrl, signal);
         const mpegts = () => this.tryMpegTS(streamUrl, signal);
@@ -321,7 +328,8 @@ class MultiFormatPlayer {
 
                 player.one('loadedmetadata', () => play(player));
                 player.one('error', fail);
-                player.src({ src: url, type: this.getVideoJsType(url) });
+                const type = this.getVideoJsType(url);
+                player.src(type ? { src: url, type } : { src: url });
             });
         });
     }
@@ -357,8 +365,9 @@ class MultiFormatPlayer {
             ogg: 'video/ogg',
             mov: 'video/quicktime',
             ts: 'video/mp2t',
+            m3u8: 'application/x-mpegURL',
         };
-        return Object.hasOwn(types, extension) ? types[extension] : 'application/x-mpegURL';
+        return Object.hasOwn(types, extension) ? types[extension] : null;
     }
 
     resetVideo(video) {

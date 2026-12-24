@@ -223,7 +223,19 @@ class KPTV_Proxy
                     return 0;
                 }
 
+                $length = strlen($chunk);
                 $playlist = $playlist || $this->isPlaylistType($responseHeaders['content-type'] ?? '');
+                if (!$started && !$playlist && $responseStatus === 200) {
+                    // Hold enough bytes to recognize an extensionless playlist with or without a BOM.
+                    $chunk = $body . $chunk;
+                    $body = '';
+                    if (strlen($chunk) < 10) {
+                        $body = $chunk;
+                        return $length;
+                    }
+                    $playlist = str_starts_with($chunk, '#EXTM3U') || str_starts_with($chunk, "\xEF\xBB\xBF#EXTM3U");
+                }
+
                 if ($playlist) {
                     if (strlen($body) + strlen($chunk) > self::MAX_PLAYLIST_SIZE) {
                         $tooLarge = true;
@@ -245,7 +257,7 @@ class KPTV_Proxy
                     flush();
                 }
 
-                return strlen($chunk);
+                return $length;
             },
         ];
 
@@ -288,6 +300,9 @@ class KPTV_Proxy
             }
         } else {
             $this->sendStreamHeaders($responseStatus, $responseHeaders, $fallbackType);
+            if (!$head) {
+                echo $body;
+            }
         }
 
         return null;
@@ -302,6 +317,10 @@ class KPTV_Proxy
 
     private function processPlaylist(string $content, string $url, string $origin): string
     {
+        if (str_starts_with($content, "\xEF\xBB\xBF")) {
+            $content = substr($content, 3);
+        }
+
         $path = parse_url($url, PHP_URL_PATH) ?: '/';
         $pathBase = substr($path, 0, strrpos($path, '/') + 1);
         $scheme = parse_url($url, PHP_URL_SCHEME);
