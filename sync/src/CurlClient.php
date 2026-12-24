@@ -51,8 +51,8 @@ class CurlClient
                 $completed = curl_exec($ch);
                 $errno = curl_errno($ch);
                 $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-                curl_close($ch);
             } finally {
+                unset($ch);
                 fclose($slot);
             }
 
@@ -142,9 +142,8 @@ class CurlClient
                     ];
 
                     curl_multi_remove_handle($multi, $done);
-                    curl_close($done);
                     fclose($slots[$doneKey]);
-                    unset($active[$doneKey], $slots[$doneKey], $responses[$doneKey]);
+                    unset($active[$doneKey], $slots[$doneKey], $responses[$doneKey], $done, $info);
 
                     $addNext();
                 }
@@ -204,7 +203,11 @@ class CurlClient
     {
         $response = (object)['body' => '', 'tooLarge' => false];
         $ch = curl_init();
-        curl_setopt_array($ch, [
+        if ($ch === false) {
+            throw new \RuntimeException('Could not initialize provider request');
+        }
+
+        $options = [
             CURLOPT_URL            => $url,
             CURLOPT_PROTOCOLS_STR  => 'http,https',
             CURLOPT_REDIR_PROTOCOLS_STR => 'http,https',
@@ -233,7 +236,10 @@ class CurlClient
                 $response->body .= $chunk;
                 return $length;
             },
-        ]);
+        ];
+        if (!curl_setopt_array($ch, $options)) {
+            throw new \RuntimeException('Could not configure provider request');
+        }
 
         return [$ch, $response];
     }
