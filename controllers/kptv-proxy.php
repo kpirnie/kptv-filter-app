@@ -192,6 +192,7 @@ class KPTV_Proxy
             CURLOPT_PROXY => '',
             CURLOPT_PROTOCOLS_STR => 'http,https',
             CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_ENCODING => 'identity',
             CURLOPT_TIMEOUT => $playlist ? 12 : 0,
             CURLOPT_LOW_SPEED_LIMIT => 1,
             CURLOPT_LOW_SPEED_TIME => 15,
@@ -219,7 +220,8 @@ class KPTV_Proxy
             CURLOPT_WRITEFUNCTION => function ($ch, string $chunk) use (
                 &$responseStatus, &$responseHeaders, &$playlist, &$body, &$started, &$tooLarge, $fallbackType
             ): int {
-                if ($responseStatus < 200 || $responseStatus >= 300 || connection_aborted()) {
+                if ($responseStatus < 200 || $responseStatus >= 300 || connection_aborted()
+                    || ($responseStatus === 206 && $this->hasContentEncoding($responseHeaders))) {
                     return 0;
                 }
 
@@ -286,7 +288,8 @@ class KPTV_Proxy
             header('Content-Range: ' . $responseHeaders['content-range']);
             return null;
         }
-        if ($error !== CURLE_OK || $responseStatus < 200 || $responseStatus >= 300) {
+        if ($error !== CURLE_OK || $responseStatus < 200 || $responseStatus >= 300
+            || ($responseStatus === 206 && $this->hasContentEncoding($responseHeaders))) {
             $this->sendError($tooLarge ? 'Playlist too large' : 'Could not load stream', 502);
             return null;
         }
@@ -306,6 +309,12 @@ class KPTV_Proxy
         }
 
         return null;
+    }
+
+    private function hasContentEncoding(array $headers): bool
+    {
+        $encoding = strtolower($headers['content-encoding'] ?? '');
+        return $encoding !== '' && $encoding !== 'identity';
     }
 
     private function isPlaylistType(string $type): bool
@@ -365,7 +374,14 @@ class KPTV_Proxy
         }
         header('Content-Type: ' . $type);
 
-        foreach (['content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified'] as $name) {
+        if (!$this->hasContentEncoding($headers)) {
+            $forwarded = ['content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified'];
+        } else {
+            // cURL decoded the response, so the encoded length, ranges, and ETag no longer apply.
+            $forwarded = ['last-modified'];
+        }
+
+        foreach ($forwarded as $name) {
             if (isset($headers[$name])) {
                 header($name . ': ' . $headers[$name]);
             }
