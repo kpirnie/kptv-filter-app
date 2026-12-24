@@ -68,23 +68,21 @@ class FilterManager
         }
 
         $filtered = [];
-        $chunkSize = 1000;
-        $chunks = array_chunk($streams, $chunkSize);
-
-        foreach ($chunks as $chunk) {
-            foreach ($chunk as $stream) {
-                if ($this->shouldIncludeStream($stream, $activeFilters)) {
-                    $typeId = (int)($stream['s_type_id'] ?? 0);
-                    $this->keptStats[$typeId] = ($this->keptStats[$typeId] ?? 0) + 1;
-                    $filtered[] = $stream;
-                }
+        $checked = 0;
+        foreach ($streams as $stream) {
+            if ($this->shouldIncludeStream($stream, $activeFilters)) {
+                $typeId = (int)($stream['s_type_id'] ?? 0);
+                $this->keptStats[$typeId] = ($this->keptStats[$typeId] ?? 0) + 1;
+                $filtered[] = $stream;
             }
 
-            // Clear regex cache every chunk to free memory
-            $this->regexCache = [];
-
-            gc_collect_cycles();
+            // Bound cached matches without making a second array of every stream.
+            if (++$checked === 1000) {
+                $this->regexCache = [];
+                $checked = 0;
+            }
         }
+        $this->regexCache = [];
 
         return $filtered;
     }

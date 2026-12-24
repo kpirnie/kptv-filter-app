@@ -220,8 +220,8 @@ class IptvSyncApp
             try {
                 echo "Checking provider {$provider['id']} - {$provider['sp_name']}\n";
                 $missing = $this->missingChecker->checkProvider($provider);
-                $totalMissing += count($missing);
-                echo sprintf("Found %s missing streams\n", number_format(count($missing)));
+                $totalMissing += $missing;
+                echo sprintf("Found %s missing streams\n", number_format($missing));
             } catch (\Exception $e) {
                 $totalErrors++;
                 echo "Error checking provider {$provider['id']}: {$e->getMessage()}\n";

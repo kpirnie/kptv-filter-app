@@ -17,7 +17,7 @@ class MissingChecker
         private readonly bool $checkAll = false
     ) {}
 
-    public function checkProvider(array $provider): array
+    public function checkProvider(array $provider): int
     {
         $providerId = (int)$provider['id'];
         $userId = (int)$provider['u_id'];
@@ -36,6 +36,8 @@ class MissingChecker
             }
         }
 
+        unset($providerStreams);
+
         $scope = [
             new WhereClause('u_id', $userId, ComparisonOperator::EQ),
             new WhereClause('p_id', $providerId, ComparisonOperator::EQ),
@@ -46,7 +48,7 @@ class MissingChecker
         }
 
         $missingScope = [...$scope, new WhereClause('other_id', 0, ComparisonOperator::EQ)];
-        $missing = [];
+        $missing = 0;
         $lastId = 0;
 
         $this->db->transaction();
@@ -100,7 +102,7 @@ class MissingChecker
                         continue;
                     }
 
-                    $missing[] = $stream;
+                    $missing++;
                     if (!isset($existing[$lastId])) {
                         $records[] = [
                             'u_id' => $userId,
