@@ -721,7 +721,7 @@ if (! class_exists('KPTV_Static')) {
                 '247' => $strm_ct->active_247,
                 'series' => $strm_ct->active_series,
                 'vod' => $strm_ct->active_vod,
-                'per_provider' => $prov_ct,
+                'per_provider' => $prov_ct ?: [],
             ];
 
             // clean up

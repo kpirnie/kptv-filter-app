@@ -75,7 +75,7 @@ if (KPTV_User::is_user_logged_in()):
                     ?>
                         <li>
                             <div class="uk-flex uk-flex-between uk-flex-middle">
-                                <span class="uk-text-bold"><?php echo $prov->provider_name; ?></span>
+                                <span class="uk-text-bold"><?php echo htmlspecialchars($prov->provider_name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); ?></span>
                                 <div class="uk-flex uk-flex-middle" style="gap: 8px;">
                                     <span class="kptv-badge kptv-badge-primary"><?php echo $prov->total_streams; ?></span>
                                     <span class="kptv-badge kptv-badge-success"><?php echo $prov->active_live; ?></span>
