@@ -621,37 +621,51 @@ if (! class_exists('KPTV_Xtream_API')) {
                     foreach ($this->epgProgrammes($reader, [$channel => $stream->s_tvg_id]) as $programme) {
                         $start = $this->epgTime($programme->getAttribute('start'));
                         $stop = $this->epgTime($programme->getAttribute('stop'));
-                        if ($start === null || (!$includePast && ($stop ?? $start) < $now)) {
+                        if ($start === null || ($stop !== null && $stop <= $start)) {
                             continue;
                         }
-                        if (count($listings) === $limit && $start >= $listings[array_key_last($listings)]['start_timestamp']) {
+
+                        $end = $stop ?? $start;
+                        if (!$includePast && ($stop === null ? $start < $now : $end <= $now)) {
+                            continue;
+                        }
+
+                        // Keep current, recent, and upcoming entries when the full guide exceeds the limit.
+                        $priority = $includePast ? max(0, $start - $now, $now - $end) : $start;
+                        $rank = [$priority, $start];
+                        if (count($listings) === $limit && $rank >= $listings[array_key_last($listings)]['rank']) {
                             continue;
                         }
 
                         $title = '';
                         $desc = '';
-                        while (!$programme->isEmptyElement && $programme->read() && $programme->depth > 1) {
-                            if ($programme->depth !== 2 || $programme->nodeType !== XMLReader::ELEMENT) {
-                                continue;
-                            }
-                            if ($title === '' && $programme->localName === 'title') {
-                                $title = $programme->readString();
-                            } elseif ($desc === '' && $programme->localName === 'desc') {
-                                $desc = $programme->readString();
+                        if (!$programme->isEmptyElement) {
+                            while ($programme->read() && $programme->depth > 1) {
+                                if ($programme->depth !== 2 || $programme->nodeType !== XMLReader::ELEMENT) {
+                                    continue;
+                                }
+                                if ($title === '' && $programme->localName === 'title') {
+                                    $title = $programme->readString();
+                                } elseif ($desc === '' && $programme->localName === 'desc') {
+                                    $desc = $programme->readString();
+                                }
                             }
                         }
 
                         $listings[] = [
-                            'id' => $streamId . ':' . $start,
-                            'channel_id' => $stream->s_tvg_id,
-                            'title' => base64_encode($title),
-                            'description' => base64_encode($desc),
-                            'start' => date('Y-m-d H:i:s', $start),
-                            'end' => $stop === null ? '' : date('Y-m-d H:i:s', $stop),
-                            'start_timestamp' => $start,
-                            'stop_timestamp' => $stop,
+                            'rank' => $rank,
+                            'programme' => [
+                                'id' => $streamId . ':' . $start,
+                                'channel_id' => $stream->s_tvg_id,
+                                'title' => base64_encode($title),
+                                'description' => base64_encode($desc),
+                                'start' => date('Y-m-d H:i:s', $start),
+                                'end' => $stop === null ? '' : date('Y-m-d H:i:s', $stop),
+                                'start_timestamp' => $start,
+                                'stop_timestamp' => $stop,
+                            ],
                         ];
-                        usort($listings, static fn (array $a, array $b): int => $a['start_timestamp'] <=> $b['start_timestamp']);
+                        usort($listings, static fn (array $a, array $b): int => $a['rank'] <=> $b['rank']);
                         if (count($listings) > $limit) {
                             array_pop($listings);
                         }
@@ -661,7 +675,9 @@ if (! class_exists('KPTV_Xtream_API')) {
                 $reader->close();
             }
 
-            $this->sendSuccess(['epg_listings' => $listings]);
+            $programmes = array_column($listings, 'programme');
+            usort($programmes, static fn (array $a, array $b): int => $a['start_timestamp'] <=> $b['start_timestamp']);
+            $this->sendSuccess(['epg_listings' => $programmes]);
         }
 
         private function openEpg(): ?XMLReader
