@@ -768,7 +768,7 @@ DROP PROCEDURE IF EXISTS `ReclassifySyncContinuousStream`$$
 CREATE PROCEDURE `ReclassifySyncContinuousStream` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE kptv_streams
     SET s_type_id = 5, s_updated = s_updated
-    WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg AND s_type_id = 0 AND s_other = 0 AND s_updated IS NULL;
+    WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg AND s_type_id IN (0, 4) AND s_other = 0 AND s_updated IS NULL;
     SELECT ROW_COUNT() AS affected;
 END$$
 

@@ -8,6 +8,7 @@ use Kptv\IptvSync\KpDb;
 use Kptv\IptvSync\Database\WhereClause;
 use Kptv\IptvSync\Database\ComparisonOperator;
 use Kptv\IptvSync\Database\OrderByClause;
+use Kptv\IptvSync\Parsers\M3UProvider;
 use Kptv\IptvSync\Parsers\ProviderFactory;
 
 class SyncEngine
@@ -107,7 +108,14 @@ class SyncEngine
             unset($rawStreams);
 
             echo "Syncing to main streams table...\n";
-            $syncedCount = $this->syncTempToStreams($userId, $providerId, $type, $scope, $otherScope);
+            $syncedCount = $this->syncTempToStreams(
+                $userId,
+                $providerId,
+                $type,
+                $scope,
+                $otherScope,
+                $parser instanceof M3UProvider
+            );
 
             $this->clearStage($userId, $providerId, $type, $scope);
             $this->db->commit();
@@ -199,7 +207,8 @@ class SyncEngine
         int $providerId,
         int $type,
         array $scope,
-        array $otherScope
+        array $otherScope,
+        bool $isM3u
     ): int {
         $useProcedures = $this->db->usesAppProcedures();
         $args = [$userId, $providerId, $type];
@@ -319,14 +328,15 @@ class SyncEngine
                 if (ctype_digit($seriesId) && !ctype_digit((string)($existing['s_extras'] ?? ''))) {
                     $uriUpdates[] = [$existing['id'], $uri, $seriesId];
                 } elseif (
-                    (int)$existing['s_type_id'] === 0
+                    $typeKey === 5
                     && (int)$existing['s_other'] === 0
                     && $existing['s_updated'] === null
-                    && $typeKey === 5
-                    && !str_contains($name, '24/7')
-                    && str_contains($temp['s_group'] ?? '', '24/7')
+                    && (($isM3u && in_array((int)$existing['s_type_id'], [0, 4], true))
+                        || ((int)$existing['s_type_id'] === 0
+                            && !str_contains($name, '24/7')
+                            && str_contains($temp['s_group'] ?? '', '24/7')))
                 ) {
-                    // Reclassify untouched live rows discovered by the 24/7 group check.
+                    // Preserve the row ID when correcting an older automatic classification.
                     $typeUpdates[] = $existing['id'];
                 } else {
                     $unchanged++;
@@ -483,7 +493,7 @@ class SyncEngine
                 $changed = $this->db->usesAppProcedures()
                     ? $this->db->callAffectedProcedure('ReclassifySyncContinuousStream', [$userId, $providerId, $streamId])
                     : $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_type_id' => 5], [
-                        new WhereClause('s_type_id', 0, ComparisonOperator::EQ),
+                        new WhereClause('s_type_id', [0, 4], ComparisonOperator::IN),
                         new WhereClause('s_other', 0, ComparisonOperator::EQ),
                         new WhereClause('s_updated', null, ComparisonOperator::IS_NULL),
                     ]);
@@ -492,7 +502,7 @@ class SyncEngine
                 }
                 $reclassified += $changed;
             }
-            echo sprintf("Reclassified %s live streams as 24/7\n", number_format($reclassified));
+            echo sprintf("Reclassified %s streams as 24/7\n", number_format($reclassified));
         }
 
         // Batch inserts - full data for new streams
