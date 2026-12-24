@@ -198,15 +198,20 @@ class SyncEngine
             ? $this->db->call_proc('ListOwnedSyncStreamCandidates', $args, fetch: true)
             : $this->db->get_all(
                 table: 'streams',
-                columns: ['id', 's_type_id', 's_other', 's_orig_name', 's_stream_uri', 's_updated'],
+                columns: ['id', 's_type_id', 's_other', 's_orig_name', 's_stream_uri', 's_updated', 's_extras'],
                 where: $scope,
                 order_by: [new OrderByClause('id')]
             );
+
+        if ($type === 10 && !empty($existingStreams) && !array_key_exists('s_extras', $existingStreams[0])) {
+            throw new \RuntimeException('Install the current routine.sql before syncing series');
+        }
 
         // Build lookups for exact pairs and for matching existing rows after a provider change
         $existingByName = [];
         $existingByUri = [];
         $existingByPair = [];
+        $existingSeries = [];
         $crossTypeMatches = [];
         foreach ($existingStreams ?? [] as $s) {
             $typeKey = (int)$s['s_type_id'];
@@ -216,6 +221,10 @@ class SyncEngine
             $name = $s['s_orig_name'];
             $uri = $s['s_stream_uri'];
             $existingByPair[$typeKey][$name][$uri] ??= $s;
+            $seriesId = $typeKey === 10 ? (string)($s['s_extras'] ?? '') : '';
+            if (ctype_digit($seriesId)) {
+                $existingSeries[$seriesId] = array_key_exists($seriesId, $existingSeries) ? null : $s;
+            }
             $crossTypeMatches[$name] ??= [];
             $crossTypeMatches[$name][$uri] = array_key_exists($uri, $crossTypeMatches[$name]) ? null : $s;
         }
@@ -233,6 +242,7 @@ class SyncEngine
         $seenPairs = [];
         $incomingPairCounts = [];
         $incomingUriCounts = [];
+        $incomingSeriesCounts = [];
         foreach ($tempStreams as $index => $temp) {
             $typeKey = (int)$temp['s_type_id'];
             $name = $temp['s_orig_name'];
@@ -246,6 +256,10 @@ class SyncEngine
             $seenPairs[$typeKey][$name][$uri] = true;
             $incomingPairCounts[$name][$uri] = ($incomingPairCounts[$name][$uri] ?? 0) + 1;
             $incomingUriCounts[$typeKey][$uri] = ($incomingUriCounts[$typeKey][$uri] ?? 0) + 1;
+            $seriesId = $typeKey === 10 ? (string)($temp['s_extras'] ?? '') : '';
+            if (ctype_digit($seriesId)) {
+                $incomingSeriesCounts[$seriesId] = ($incomingSeriesCounts[$seriesId] ?? 0) + 1;
+            }
         }
         unset($seenPairs);
 
@@ -291,9 +305,10 @@ class SyncEngine
 
             if ($existing !== null) {
                 $processed[$existing['id']] = true;
-
-                // reclassify existing live rows discovered by the new group check
-                if (
+                $seriesId = $typeKey === 10 ? (string)($temp['s_extras'] ?? '') : '';
+                if (ctype_digit($seriesId) && !ctype_digit((string)($existing['s_extras'] ?? ''))) {
+                    $uriUpdates[] = [$existing['id'], $uri, $seriesId];
+                } elseif (
                     (int)$existing['s_type_id'] === 0
                     && (int)$existing['s_other'] === 0
                     && $existing['s_updated'] === null
@@ -301,6 +316,7 @@ class SyncEngine
                     && !str_contains($name, '24/7')
                     && str_contains($temp['s_group'] ?? '', '24/7')
                 ) {
+                    // Reclassify untouched live rows discovered by the 24/7 group check.
                     $typeUpdates[] = $existing['id'];
                 } else {
                     $unchanged++;
@@ -320,11 +336,33 @@ class SyncEngine
             echo sprintf("Skipped %s ambiguous cross-type matches\n", number_format($ambiguous));
         }
 
-        // Pass 2: only keep an existing row when the name identifies one URL change
+        // Pass 2: use the upstream series ID before falling back to display metadata.
         $unmatched = [];
+        $ambiguousSeries = 0;
         foreach ($leftover as $temp) {
             $typeKey = (int)$temp['s_type_id'];
             $name = $temp['s_orig_name'];
+
+            $seriesId = $typeKey === 10 ? (string)($temp['s_extras'] ?? '') : '';
+            if (ctype_digit($seriesId) && isset($incomingSeriesCounts[$seriesId])) {
+                if ($incomingSeriesCounts[$seriesId] > 1
+                    || (array_key_exists($seriesId, $existingSeries) && $existingSeries[$seriesId] === null)) {
+                    $ambiguousSeries++;
+                    continue;
+                }
+
+                $existing = $existingSeries[$seriesId] ?? null;
+                if ($existing !== null && !isset($processed[$existing['id']])) {
+                    if ($existing['s_stream_uri'] !== $temp['s_stream_uri']) {
+                        $uriUpdates[] = [$existing['id'], $temp['s_stream_uri'], $seriesId];
+                    }
+                    if ($existing['s_orig_name'] !== $name) {
+                        $nameUpdates[] = [$existing['id'], $name];
+                    }
+                    $processed[$existing['id']] = true;
+                    continue;
+                }
+            }
 
             $nameKey = strtolower($name);
 
@@ -332,6 +370,7 @@ class SyncEngine
                 $candidates = array_values(array_filter(
                     $existingByName[$typeKey][$nameKey] ?? [],
                     static fn (array $row): bool => !isset($processed[$row['id']])
+                        && ($seriesId === '' || !ctype_digit((string)($row['s_extras'] ?? '')))
                 ));
 
                 if (count($candidates) === 1) {
@@ -348,6 +387,11 @@ class SyncEngine
             $unmatched[] = $temp;
         }
 
+        unset($existingSeries, $incomingSeriesCounts);
+        if ($ambiguousSeries > 0) {
+            echo sprintf("Skipped %s ambiguous upstream series matches\n", number_format($ambiguousSeries));
+        }
+
         // Pass 3: match an unambiguous rename by URL or insert the new pair
         foreach ($unmatched as $temp) {
             $typeKey = (int)$temp['s_type_id'];
@@ -356,8 +400,14 @@ class SyncEngine
 
             if ($incomingUriCounts[$typeKey][$uri] === 1 && count($existing) === 1) {
                 $streamId = $existing[0]['id'];
-                if (!isset($processed[$streamId])) {
+                $seriesId = $typeKey === 10 ? (string)($temp['s_extras'] ?? '') : '';
+                $storedSeriesId = (string)($existing[0]['s_extras'] ?? '');
+                if (!isset($processed[$streamId])
+                    && ($seriesId === '' || !ctype_digit($storedSeriesId) || $storedSeriesId === $seriesId)) {
                     $nameUpdates[] = [$streamId, $temp['s_orig_name']];
+                    if ($seriesId !== '' && $storedSeriesId !== $seriesId) {
+                        $uriUpdates[] = [$streamId, $uri, $seriesId];
+                    }
                     $processed[$streamId] = true;
                     continue;
                 }

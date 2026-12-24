@@ -2,7 +2,7 @@
 
 ## Database and rollout
 
-A fresh installation imports [assets/schema.sql](assets/schema.sql), then [assets/routine.sql](assets/routine.sql), into an empty MariaDB database. The app account needs the applicable table privileges and EXECUTE on the invoker-security routines. The schema file drops tables. For an existing installation with migration 023 already applied, refresh the routines from the consolidated routine file and check the grants. The routine refresh adds the Xtream EPG channel lookup, restores the fixup routines, and updates the account deletion and export contracts. The stream table also requires the RemoveOwnedStreams routine for its single and bulk removal actions.
+A fresh installation imports [assets/schema.sql](assets/schema.sql), then [assets/routine.sql](assets/routine.sql), into an empty MariaDB database. The app account needs the applicable table privileges and EXECUTE on the invoker-security routines. The schema file drops tables. For an existing installation with migration 023 already applied, refresh the routines from the consolidated routine file and check the grants. The routine refresh adds the Xtream EPG channel lookup, restores the fixup routines, and updates the account deletion and export contracts. The stream table also requires the RemoveOwnedStreams routine for its single and bulk removal actions. Refresh ListOwnedSyncStreamCandidates and ListSyncMissingCandidates to use provider series IDs during reconciliation.
 
 The earlier incremental migrations live in Git history. The final incremental procedure rollout is recorded in commit 37d30dd and the consolidated files originated in e1f6deb.
 

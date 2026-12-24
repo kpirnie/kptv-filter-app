@@ -28,11 +28,16 @@ class MissingChecker
 
         // Build a lookup for each provider stream name and URL pair
         $providerPairs = [];
+        $seriesIds = [];
         foreach ($providerStreams as $stream) {
             $name = (string)($stream['s_orig_name'] ?? '');
             $uri = (string)($stream['s_stream_uri'] ?? '');
             if ($uri !== '') {
                 $providerPairs[$name][$uri] = true;
+            }
+            $seriesId = (int)($stream['s_type_id'] ?? 0) === 10 ? (string)($stream['s_extras'] ?? '') : '';
+            if (ctype_digit($seriesId)) {
+                $seriesIds[$seriesId] = true;
             }
         }
 
@@ -60,7 +65,7 @@ class MissingChecker
                     ? $this->db->call_proc('ListSyncMissingCandidates', [$userId, $providerId, $this->checkAll, $lastId], fetch: true)
                     : $this->db->get_all(
                         table: 'streams',
-                        columns: ['id', 's_stream_uri', 's_orig_name'],
+                        columns: ['id', 's_stream_uri', 's_orig_name', 's_type_id', 's_extras'],
                         where: [...$streamScope, new WhereClause('id', $lastId, ComparisonOperator::GT)],
                         order_by: [new OrderByClause('id')],
                         limit: 2000
@@ -68,6 +73,9 @@ class MissingChecker
 
                 if (!$streams) {
                     break;
+                }
+                if ($seriesIds && !array_key_exists('s_extras', $streams[0])) {
+                    throw new \RuntimeException('Install the current routine.sql before checking missing series');
                 }
 
                 $existing = [];
@@ -95,7 +103,8 @@ class MissingChecker
                     $uri = (string)($stream['s_stream_uri'] ?? '');
                     $name = (string)($stream['s_orig_name'] ?? '');
 
-                    if (isset($providerPairs[$name][$uri])) {
+                    $seriesId = (int)($stream['s_type_id'] ?? 0) === 10 ? (string)($stream['s_extras'] ?? '') : '';
+                    if (isset($providerPairs[$name][$uri]) || isset($seriesIds[$seriesId])) {
                         if (isset($existing[$lastId])) {
                             $dropIds[] = $existing[$lastId];
                         }
