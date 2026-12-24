@@ -851,6 +851,79 @@ CREATE PROCEDURE `RemoveOwnedProviders` (IN `p_user_id` BIGINT, IN `p_provider_i
     SELECT `v_owned` AS `removed`;
 END$$
 
+DROP PROCEDURE IF EXISTS `RemoveOwnedStreams`$$
+CREATE PROCEDURE `RemoveOwnedStreams` (
+    IN p_user_id BIGINT, IN p_stream_ids JSON, IN p_source_type TINYINT, IN p_source_active BOOLEAN
+)
+MODIFIES SQL DATA SQL SECURITY INVOKER
+BEGIN
+    DECLARE v_row_id BIGINT;
+    DECLARE v_removed INT UNSIGNED DEFAULT 0;
+    DECLARE v_locked_ids LONGTEXT DEFAULT '[]';
+    DECLARE v_done BOOLEAN DEFAULT FALSE;
+    DECLARE providers CURSOR FOR
+        SELECT id FROM kptv_stream_providers WHERE u_id = p_user_id ORDER BY id FOR UPDATE;
+    DECLARE streams CURSOR FOR
+        SELECT s.id FROM kptv_streams s
+        WHERE s.u_id = p_user_id
+            AND (p_source_active IS NULL OR s.s_active = p_source_active)
+            AND ((p_source_type = 99 AND s.s_other = 1)
+                OR (s.s_other = 0 AND s.s_type_id = p_source_type))
+            AND s.id IN (
+                SELECT CAST(req.id_text AS UNSIGNED)
+                FROM JSON_TABLE(p_stream_ids, '$[*]' COLUMNS (id_text VARCHAR(32) PATH '$')) req
+                WHERE req.id_text REGEXP '^[1-9][0-9]{0,18}$'
+            )
+        ORDER BY s.id FOR UPDATE;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_done = TRUE;
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+
+    IF p_stream_ids IS NULL OR JSON_TYPE(p_stream_ids) <> 'ARRAY'
+        OR JSON_LENGTH(p_stream_ids) NOT BETWEEN 1 AND 1000
+        OR p_source_type IS NULL OR p_source_type NOT IN (0, 4, 5, 10, 99) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid stream removal selection';
+    END IF;
+
+    START TRANSACTION;
+
+    -- Sync and episode refresh lock providers before changing their streams.
+    OPEN providers;
+    lock_providers: LOOP
+        FETCH providers INTO v_row_id;
+        IF v_done THEN
+            LEAVE lock_providers;
+        END IF;
+    END LOOP;
+    CLOSE providers;
+
+    SET v_done = FALSE;
+    OPEN streams;
+    lock_streams: LOOP
+        FETCH streams INTO v_row_id;
+        IF v_done THEN
+            LEAVE lock_streams;
+        END IF;
+        SET v_locked_ids = JSON_ARRAY_APPEND(v_locked_ids, '$', v_row_id);
+        SET v_removed = v_removed + 1;
+    END LOOP;
+    CLOSE streams;
+
+    DELETE s, e, m
+    FROM kptv_streams s
+    INNER JOIN JSON_TABLE(v_locked_ids, '$[*]' COLUMNS (row_id BIGINT PATH '$')) ids
+        ON ids.row_id = s.id
+    LEFT JOIN kptv_stream_episodes e ON e.s_id = s.id AND e.u_id = s.u_id AND e.p_id = s.p_id
+    LEFT JOIN kptv_stream_missing m ON m.stream_id = s.id AND m.u_id = s.u_id AND m.p_id = s.p_id
+    WHERE s.u_id = p_user_id;
+
+    COMMIT;
+    SELECT v_removed AS removed;
+END$$
+
 DROP PROCEDURE IF EXISTS `RenewPendingAccountActivation`$$
 CREATE PROCEDURE `RenewPendingAccountActivation` (IN `p_username` VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_email` VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_current_password_hash` VARBINARY(255), IN `p_activation_hash` CHAR(64) CHARACTER SET ascii)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE `kptv_users`

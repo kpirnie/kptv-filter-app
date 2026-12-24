@@ -2,7 +2,7 @@
 
 ## Database and rollout
 
-A fresh installation imports [assets/schema.sql](assets/schema.sql), then [assets/routine.sql](assets/routine.sql), into an empty MariaDB database. The app account needs the applicable table privileges and EXECUTE on the invoker-security routines. The schema file drops tables. For an existing installation with migration 023 already applied, refresh the routines from the consolidated routine file and check the grants. The routine refresh adds the Xtream EPG channel lookup, restores the fixup routines, and updates the account deletion and export contracts.
+A fresh installation imports [assets/schema.sql](assets/schema.sql), then [assets/routine.sql](assets/routine.sql), into an empty MariaDB database. The app account needs the applicable table privileges and EXECUTE on the invoker-security routines. The schema file drops tables. For an existing installation with migration 023 already applied, refresh the routines from the consolidated routine file and check the grants. The routine refresh adds the Xtream EPG channel lookup, restores the fixup routines, and updates the account deletion and export contracts. The stream table also requires the RemoveOwnedStreams routine for its single and bulk removal actions.
 
 The earlier incremental migrations live in Git history. The final incremental procedure rollout is recorded in commit 37d30dd and the consolidated files originated in e1f6deb.
 
@@ -10,7 +10,7 @@ The earlier incremental migrations live in Git history. The final incremental pr
 
 | Area | Code and commit evidence |
 | --- | --- |
-| Ownership and destructive maintenance | Stream and provider ownership checks in e39bb1c, missing-stream scoping in 1a986c5 and e97808c, scoped orphan cleanup in 4b22e77 and 1f99b9d, provider deletion in 7eb41ad and aa255cd. Cleanup accepts user and provider scopes and supports global maintenance when both are omitted. Account deletion uses the transactional routine from the admin table. |
+| Ownership and destructive maintenance | Stream and provider ownership checks in e39bb1c, missing-stream scoping in 1a986c5 and e97808c, scoped orphan cleanup in 4b22e77 and 1f99b9d, provider deletion in 7eb41ad and aa255cd. Cleanup accepts user and provider scopes and supports global maintenance when both are omitted. Account deletion uses the transactional routine from the admin table. Stream deletion clears matching episode and missing rows in the same transaction. |
 | Schema and access paths | 503eb5f widened hashes and staging fields, c9810b3 made token comparisons exact, 24f11af corrected the failed login counter, and 6952fca added scoped indexes. The consolidated files contain the current schema and routine contracts. |
 | DataTables and admin access | 3c12d87 removed duplicated CSRF handling and made admin POST routes require an administrator. 6cc3a36 hashes admin-created passwords, 06201b5 protects self-management, and 489eab2 validates record IDs before dispatch. Provider deletion uses the scoped callbacks. The shared library still builds dynamic filter, sort, list and generic CRUD queries. |
 | Accounts, sessions and requests | Login and session updates in 4198613, 31468ff and ce88133. POST logout in d92a61f, reset in 9f6de64 and 854d05d, expiring activation in b6e14c4, CAPTCHA checks in 5b47ff8, and atomic rate windows in bdaac40. The app rate limiter uses the server-supplied client address. Form error redirects constrain the referer to the configured origin. |

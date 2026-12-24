@@ -36,8 +36,36 @@ $bulkActionsConfig = $viewConfig->bulk ?? [];
 // Configure database via constructor
 $dbconf = (array) \KPTV::get_setting('database');
 
-// fire up the datatables class
-$dt = new DataTables($dbconf);
+// Use the scoped removal callback instead of the library's bulk table delete.
+$dt = new class ($dbconf) extends DataTables {
+    public function getBulkActions(): array
+    {
+        $actions = parent::getBulkActions();
+        unset($actions['actions']['delete']);
+        return $actions;
+    }
+};
+
+$sourceType = $other_type === 1 ? 99 : $type_value;
+$sourceActive = $other_type === 1 ? 0 : $active_value;
+$removeStreams = static function (array $ids, \KPT\Database $db) use ($userId, $sourceType, $sourceActive): int|false {
+    $result = $db->query('CALL RemoveOwnedStreams(?, ?, ?, ?)')
+        ->bind([$userId, json_encode(array_values($ids), JSON_THROW_ON_ERROR), $sourceType, $sourceActive])
+        ->single()
+        ->fetch();
+
+    return (int)($result->removed ?? 0) ?: false;
+};
+
+$deleteConfirm = 'Are you sure you want to delete the selected streams?';
+$bulkActions = $bulkActionsConfig[$type_filter] ?? [];
+$bulkActions['deletestreams'] = [
+    'label' => 'Delete Selected',
+    'icon' => 'trash',
+    'class' => 'uk-button-danger',
+    'confirm' => $deleteConfirm,
+    'callback' => $removeStreams,
+];
 
 // configure the datatable
 $dt->table('kptv_streams s')
@@ -104,7 +132,7 @@ $dt->table('kptv_streams s')
     ->inlineEditable(['s_active', 's_channel', 's_guide', 's_name', 's_tvg_logo', 's_tvg_group', 's_tvg_id',])
     ->perPage(25)
     ->pageSizeOptions([25, 50, 100, 250], true)
-    ->bulkActions(true, $bulkActionsConfig[$type_filter])
+    ->bulkActions(true, $bulkActions)
     ->addForm('Add a Stream', $formFieldsConfig, class: 'uk-grid-small uk-grid')
     ->editForm('Update a Stream', $formFieldsConfig, class: 'uk-grid-small uk-grid')
     ->actionGroups([
@@ -126,8 +154,18 @@ $dt->table('kptv_streams s')
                 'href' => '{s_stream_uri}',
             ]
         ],
-        $rowActionsConfig[$type_filter],
-        ['edit', 'delete'],
+        $rowActionsConfig[$type_filter] ?? [],
+        ['edit'],
+        [
+            'deletestream' => [
+                'icon' => 'trash',
+                'title' => 'Delete Stream',
+                'confirm' => 'Are you sure you want to delete this stream?',
+                'success_message' => 'Record deleted successfully',
+                'error_message' => 'Failed to delete stream',
+                'callback' => static fn ($rowId, $row, $db) => $removeStreams([$rowId], $db),
+            ],
+        ],
     ]);
 
 // validate submitted provider IDs against the signed-in user's provider list
@@ -142,6 +180,15 @@ foreach ($_POST as $field => $providerId) {
         echo json_encode(['success' => false, 'message' => 'Select one of your providers.']);
         exit;
     }
+}
+
+// Stream deletion is available through the scoped row and bulk callbacks.
+$action = $_POST['action'] ?? $_GET['action'] ?? null;
+if (is_string($action) && preg_replace('/[^a-zA-Z0-9_.-]/', '', trim($action)) === 'delete_record') {
+    http_response_code(400);
+    header('Content-Type: application/json');
+    echo json_encode(['success' => false, 'message' => 'Use the stream removal action.']);
+    exit;
 }
 
 // Handle AJAX requests (before any HTML output)
