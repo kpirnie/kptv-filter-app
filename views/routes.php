@@ -638,6 +638,17 @@ $router->addMiddleware(function () {
 // ==================== ERROR HANDLING =========================
 // =============================================================
 
+// The router logs unmatched path parameters. Reject malformed credential paths first.
+if ($invalidCredentialPath) {
+    $router->addMiddleware(static function (): bool {
+        http_response_code(404);
+        header('Content-Type: text/plain; charset=UTF-8');
+        header('Cache-Control: private, no-store');
+        echo 'Page Not Found';
+        return false;
+    });
+}
+
 // 404 Not Found handler
 $router->notFound(function () {
 
@@ -648,12 +659,7 @@ $router->notFound(function () {
     // Log the 404 error
     $uri = $_SERVER['REQUEST_URI'] ?? 'unknown';
     $method = $_SERVER['REQUEST_METHOD'] ?? 'UNKNOWN';
-    $ip = \KPT\Http::getUserIp();
-    \KPT\Logger::error('404 Not Found', [
-        'method' => $method,
-        'uri'    => $uri,
-        'ip'     => $ip,
-    ]);
+    \KPT\Logger::error('404 Not Found', ['method' => $method]);
 
     // Check if it's an API request
     if (strpos($uri, '/api/') !== false) {
@@ -663,7 +669,6 @@ $router->notFound(function () {
         echo json_encode([
             'status' => 'error',
             'message' => 'API endpoint not found',
-            'request_uri' => $uri,
             'method' => $method,
             'timestamp' => date('c')
         ]);

@@ -50,10 +50,10 @@ class KPTV_Proxy
                 return;
             }
 
-            $this->loadAllowedOrigins((int)$user->id);
             if (session_status() === PHP_SESSION_ACTIVE) {
                 session_write_close();
             }
+            $this->loadAllowedOrigins((int)$user->id);
 
             for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
                 $origin = $this->parseOrigin($url);

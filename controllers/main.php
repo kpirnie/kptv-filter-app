@@ -63,8 +63,23 @@ defined('KPTV_XC_URI') || define('KPTV_XC_URI', $_config->xcuri ?? '');
 // define our app name
 defined('APP_NAME') || define('APP_NAME', $_config->appname ?? 'KPTV');
 
-// try to manage the session as early as possible
-\KPT\Session::start();
+// Export clients authenticate using the URL credentials without a browser session.
+$requestPath = \KPT\Router::sanitizePath(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/');
+$requestMethod = $_SERVER['REQUEST_METHOD'] ?? '';
+$xtreamApi = in_array($requestPath, ['/player_api.php', '/xc', '/api/xtream'], true);
+$xmltvApi = in_array($requestPath, ['/api/xmltv', '/xmltv.php'], true);
+$segments = explode('/', trim($requestPath, '/'));
+$playlistPath = $segments[0] === 'playlist';
+$playbackPath = in_array($segments[0], ['live', 'movie', 'series', 'episodes'], true);
+$statelessRequest = ($xtreamApi && in_array($requestMethod, ['GET', 'POST'], true))
+    || ($requestMethod === 'GET' && ($xmltvApi
+        || ($playlistPath && in_array(count($segments), [3, 4], true))
+        || ($playbackPath && count($segments) === 4)));
+$invalidCredentialPath = ($playlistPath || $playbackPath) && !$statelessRequest;
+
+if (!$statelessRequest && !$invalidCredentialPath) {
+    \KPT\Session::start();
+}
 
 // setup our environment
 $_debug = (bool)($_config->debug_app ?? false);
@@ -78,8 +93,10 @@ if ($_debug) {
     error_reporting(0);
 }
 
-// initialize the logger
-new \KPT\Logger(KPTV_DEBUG);
+// The router's debug trace includes route parameters on credential-bearing paths.
+$credentialRequest = $xtreamApi || $xmltvApi || $playlistPath || $playbackPath
+    || in_array($requestPath, ['/proxy/stream', '/validate', '/users/reset'], true);
+new \KPT\Logger(KPTV_DEBUG && !$credentialRequest);
 
 // hold our constant definitions
 defined('DB_DRIVER') || define('DB_DRIVER', (string)($_db->driver ?? 'sqlite'));
