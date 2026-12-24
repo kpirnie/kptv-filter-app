@@ -1381,48 +1381,21 @@ if (! class_exists('KPTV_Static')) {
          */
         private static function removeProviders(object $db, int $userId, array $ids): bool
         {
-            if (!$userId || !$ids || !$db->transaction()) {
+            if (!$userId || !$ids) {
                 return false;
             }
 
-            $placeholders = implode(',', array_fill(0, count($ids), '?'));
-            $params = [$userId, ...$ids];
-
             try {
-                // share the provider row lock used by sync before touching its streams
-                $providers = $db->query("SELECT id FROM `kptv_stream_providers`
-                    WHERE u_id = ? AND id IN ({$placeholders}) ORDER BY id FOR UPDATE")
-                    ->bind($params)
-                    ->many()
+                $result = $db->query('CALL RemoveOwnedProviders(?, ?)')
+                    ->bind([$userId, json_encode(array_values($ids), JSON_THROW_ON_ERROR)])
+                    ->single()
                     ->fetch();
 
-                if (!$providers || count($providers) !== count($ids)) {
-                    $db->rollback();
-                    return false;
-                }
-
-                foreach (['kptv_stream_episodes', 'kptv_stream_missing', 'kptv_stream_temp', 'kptv_streams'] as $table) {
-                    if ($db->query("DELETE FROM `{$table}` WHERE u_id = ? AND p_id IN ({$placeholders})")
-                        ->bind($params)
-                        ->execute() === false
-                    ) {
-                        $db->rollback();
-                        return false;
-                    }
-                }
-
-                if ($db->query("DELETE FROM `kptv_stream_providers` WHERE u_id = ? AND id IN ({$placeholders})")
-                    ->bind($params)
-                    ->execute() !== false && $db->commit()
-                ) {
-                    return true;
-                }
+                return (int)($result->removed ?? 0) === count($ids);
             } catch (\Exception $e) {
                 // the database handler logs query failures
+                return false;
             }
-
-            $db->rollback();
-            return false;
         }
 
         /**
