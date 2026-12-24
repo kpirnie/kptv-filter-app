@@ -22,6 +22,16 @@ The earlier incremental migrations live in Git history. The final incremental pr
 | EPG | 4eac237 validates and streams source XML and preserves the last good merged guide. The Xtream controller reads the local merged guide through XMLReader, filters programmes to authorized channel IDs, and returns short EPG data by owned stream ID. The README documents the output path and optional PHP extension. |
 | Dependencies and documentation | The app retains the installed KPT integration. The README documents MariaDB setup, routine refresh, CLI status, exports and the guide. Dependency and deployment configuration changes remain separately owned. |
 
+## Follow-up commits after the consolidated rollout
+
+| Area | Commits |
+| --- | --- |
+| Catalog and episode response validation | 307ae01 bounds decoded provider responses and rejects partial HTTP responses. b0a56e0 validates the catalog shape and episode identifiers. |
+| Sync resource use and scope | 0fabe23 rejects ignored options and unmatched explicit scopes. 762736f reduces catalog copies, b43a2b4 preserves known upstream series IDs, 1854f78 aligns CLI database settings, f83f9e5 coordinates concurrent provider runs, and 1230362 splits JSON batches by size as well as row count. |
+| Browser actions and forms | 64f9c90 retires unused legacy handlers and restricts request tokens to same-origin requests. 6c41a74 makes stream removal transactional and scoped. f6bea56 validates dropdown values, 6771147 preserves provider costs, and 577ac71 validates active PCRE rules before saving them. |
+| Account and session behavior | dabd336 validates authentication cookies and uses generic sign-in errors, 8332c3f returns proper authentication failures for table and player requests, 84654c2 keeps SMTP transcripts out of responses, and 2b1bf61 expires stale account credentials. |
+| Exports, playback and guides | c131417 deduplicates XMLTV programme start times across time zones. 0920fbc preserves distinct playlist entries, f6b8474 keeps export credentials out of application route traces, 9166515 handles extensionless playlists, 2710c3e aligns Xtream category keys, and e63b535 uses configured server metadata and validates playback redirects. |
+
 ## Remaining decisions and live checks
 
 - A live database review is needed before changing provider cost precision, adding foreign keys or uniqueness constraints, changing episode identity, or dropping indexes. The schema retains manual provider IDs and missing-stream sentinels. The branch does not change how already-active streams are treated when a later sync filter excludes them.

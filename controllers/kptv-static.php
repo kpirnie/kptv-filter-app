@@ -1595,7 +1595,7 @@ if (! class_exists('KPTV_Static')) {
         }
 
         /**
-         * Check submitted dropdown values against the configured options.
+         * Check submitted fields against the configured form constraints.
          */
         private static function tableFieldError(\KPT\DataTables $table, string $action): ?string
         {
@@ -1626,18 +1626,27 @@ if (! class_exists('KPTV_Static')) {
             }
 
             foreach ($fields as $field => $value) {
-                $options = $config[$field]['options'] ?? null;
-                if (($config[$field]['type'] ?? null) !== 'select' || !is_array($options)) {
+                $definition = $config[$field] ?? null;
+                if (!is_array($definition)) {
                     continue;
                 }
-
-                if ((is_string($value) || is_int($value))
-                    && (array_key_exists(trim((string)$value), $options)
-                        || (trim((string)$value) === '' && empty($config[$field]['required'])))) {
-                    continue;
+                if (!empty($definition['attributes']['disabled'])) {
+                    return 'That field cannot be changed.';
                 }
 
-                return 'Select one of the available options.';
+                $type = $definition['type'] ?? null;
+                if ($type === 'email' && (!is_string($value)
+                    || ((trim($value) !== '' || !empty($definition['required'])) && !\KPT\Validate::email(trim($value))))) {
+                    return 'Enter a valid email address.';
+                }
+
+                $options = $definition['options'] ?? null;
+                if ($type === 'select' && is_array($options)
+                    && ((!is_string($value) && !is_int($value))
+                        || (!array_key_exists(trim((string)$value), $options)
+                            && (trim((string)$value) !== '' || !empty($definition['required']))))) {
+                    return 'Select one of the available options.';
+                }
             }
 
             return null;
