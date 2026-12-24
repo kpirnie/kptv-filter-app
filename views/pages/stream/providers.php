@@ -79,9 +79,30 @@ $dt->table('kptv_stream_providers p')
     ->footerAggregate('stream_count', 'sum', 'all', 'Total Streams')
 ;
 
-// Provider deletions must use the scoped cleanup callbacks.
 $action = $_POST['action'] ?? $_GET['action'] ?? null;
-if (is_string($action) && preg_replace('/[^a-zA-Z0-9_.-]/', '', trim($action)) === 'delete_record') {
+$action = is_string($action) ? preg_replace('/[^a-zA-Z0-9_.-]/', '', trim($action)) : null;
+
+// DataTables preserves fractional values only when it receives a PHP float.
+if (in_array($action, ['add_record', 'edit_record'], true)) {
+    foreach ($_POST as $field => $value) {
+        if (preg_replace('/[^a-zA-Z0-9_.-]/', '', trim((string)$field)) !== 'sp_cost') {
+            continue;
+        }
+
+        $cost = is_string($value) ? trim($value) : null;
+        if ($cost === null || ($cost !== '' && (!is_numeric($cost) || !is_finite((float)$cost)))) {
+            http_response_code(400);
+            header('Content-Type: application/json');
+            echo json_encode(['success' => false, 'message' => 'Enter a valid provider cost.']);
+            exit;
+        }
+
+        $_POST[$field] = (float)$cost;
+    }
+}
+
+// Provider deletions must use the scoped cleanup callbacks.
+if ($action === 'delete_record') {
     http_response_code(400);
     header('Content-Type: application/json');
     echo json_encode(['success' => false, 'message' => 'Use the provider removal action.']);
