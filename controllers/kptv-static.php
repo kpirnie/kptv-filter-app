@@ -1049,8 +1049,13 @@ if (! class_exists('KPTV_Static')) {
             // if we want to debug
             if ($allowDebug && filter_var(self::get_setting('smtp')->debug, FILTER_VALIDATE_BOOLEAN)) {
 
-                // set it to client and server debug
+                // Keep the SMTP transcript out of browser responses and omit message payloads.
                 $mail->SMTPDebug = \PHPMailer\PHPMailer\SMTP::DEBUG_SERVER;
+                $mail->Debugoutput = static function (string $line, int $level): void {
+                    if (preg_match('/\ASERVER -> CLIENT:\s*([245]\d{2})(?:[ -]|\z)/', $line, $match)) {
+                        error_log('SMTP response status: ' . $match[1]);
+                    }
+                };
             }
 
             //Set the hostname of the mail server
@@ -1100,7 +1105,8 @@ if (! class_exists('KPTV_Static')) {
 
             //send the message, check for errors
             if (! $mail->send()) {
-                \KPT\Logger::error('SMTP send failed', ['error' => $mail->ErrorInfo]);
+                $smtpError = $mail->getSMTPInstance()->getError();
+                \KPT\Logger::error('SMTP send failed', ['status' => (int)($smtpError['smtp_code'] ?? 0)]);
                 return false;
             } else {
                 return true;
