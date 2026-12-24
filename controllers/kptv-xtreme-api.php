@@ -75,7 +75,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                     'get_series_info' => $this->getSeriesInfo(),
 
                     // EPG
-                    'get_short_epg', 'get_simple_data_table' => $this->getShortEpg(),
+                    'get_short_epg', 'get_simple_data_table' => $this->getShortEpg($action === 'get_simple_data_table'),
 
                     // Panel API
                     'get_panel' => $this->getUserInfo(),
@@ -97,6 +97,8 @@ if (! class_exists('KPTV_Xtream_API')) {
          */
         private function authenticateUser(?string $routeUsername = null, ?string $routePassword = null): bool
         {
+            header('Cache-Control: private, no-store');
+
             $username = $routeUsername ?? $_GET['username'] ?? $_POST['username'] ?? '';
             $password = $routePassword ?? $_GET['password'] ?? $_POST['password'] ?? '';
             $userParam = $routePassword === null ? ($_GET['user'] ?? $_POST['user'] ?? '') : '';
@@ -107,17 +109,17 @@ if (! class_exists('KPTV_Xtream_API')) {
                 return false;
             }
 
-            if ($userParam === '' && $providerParam === null && is_string($username) && $username !== '0' && ctype_digit($username)) {
-                $providerParam = $username;
+            if (!is_string($username) || ($username !== '' && !ctype_digit($username))) {
+                return false;
             }
 
-            if ($providerParam !== null) {
-                $providerId = filter_var($providerParam, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
-                if ($providerId === false) {
-                    return false;
-                }
-                $this->providerId = $providerId;
+            $usernameId = $username === '' ? null : filter_var($username, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+            $providerId = $providerParam === null ? $usernameId : filter_var($providerParam, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+            if ($providerId === false || $usernameId === false
+                || ($usernameId !== null && $providerId !== $usernameId)) {
+                return false;
             }
+            $this->providerId = $providerId ?: null;
 
             $result = $this->query('CALL FindActiveUserByExportToken(?)')
                 ->bind([$token])
@@ -189,11 +191,9 @@ if (! class_exists('KPTV_Xtream_API')) {
                 'message' => 'Welcome to KPTV Stream Manager',
                 'auth' => 1,
                 'status' => 'Active',
-                'exp_date' => strtotime('+1 year'),
+                'exp_date' => null,
                 'is_trial' => '0',
-                'active_cons' => '0',
-                'created_at' => strtotime($this->userRecord->u_created ?? 'now'),
-                'max_connections' => '1',
+                'created_at' => strtotime($this->userRecord->u_created ?? '') ?: 0,
                 'allowed_output_formats' => ['m3u8', 'ts', 'rtmp'],
             ];
 
@@ -246,17 +246,20 @@ if (! class_exists('KPTV_Xtream_API')) {
                 return [];
             }
 
-            $categories = [];
-            $id = 1;
-
+            $names = [];
             foreach ($results as $row) {
-                $catName = !empty($row->category_name) ? $row->category_name : 'Uncategorized';
+                $names[] = $this->categoryName($row->category_name);
+            }
+            $names = array_unique($names);
+            sort($names, SORT_STRING);
+
+            $categories = [];
+            foreach ($names as $id => $name) {
                 $categories[] = [
-                    'category_id' => (string)$id,
-                    'category_name' => $catName,
+                    'category_id' => (string)($id + 1),
+                    'category_name' => $name,
                     'parent_id' => 0,
                 ];
-                $id++;
             }
 
             return $categories;
@@ -302,7 +305,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                 }
                 $stream_logo = ($the_logo) ?: $row->stream_icon ?? 'https://cdn.kevp.us/tv/kptv-logo.png';
 
-                $catName = !empty($row->category_name) ? $row->category_name : 'Uncategorized';
+                $catName = $this->categoryName($row->category_name);
                 $streams[] = [
                     'num' => (int)$row->num,
                     'name' => $row->name,
@@ -310,10 +313,10 @@ if (! class_exists('KPTV_Xtream_API')) {
                     'stream_id' => (int)$row->stream_id,
                     'stream_icon' => $stream_logo,
                     'epg_channel_id' => $row->epg_channel_id,
-                    'added' => time(),
+                    'added' => (string)($row->added ?? 0),
                     'category_id' => (string)($catMap[$catName] ?? 1),
                     'category_name' => $catName,
-                    'tv_archive' => 1,
+                    'tv_archive' => 0,
                     'direct_source' => $row->direct_source,
                     'tv_archive_duration' => 0,
                     'custom_sid' => $row->custom_sid ?? '',
@@ -354,7 +357,7 @@ if (! class_exists('KPTV_Xtream_API')) {
             $catMap = $this->buildCategoryMap(self::TYPE_VOD);
 
             foreach ($results as $row) {
-                $catName = !empty($row->category_name) ? $row->category_name : 'Uncategorized';
+                $catName = $this->categoryName($row->category_name);
 
                 $extension = $row->container_extension;
                 if (empty($extension)) {
@@ -370,7 +373,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                     'stream_type' => 'movie',
                     'stream_id' => (int)$row->stream_id,
                     'stream_icon' => $row->stream_icon,
-                    'added' => time(),
+                    'added' => (string)($row->added ?? 0),
                     'category_id' => (string)($catMap[$catName] ?? 1),
                     'category_name' => $catName,
                     'container_extension' => $extension,
@@ -417,7 +420,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                     'name' => $result->name,
                     'stream_id' => (int)$result->stream_id,
                     'container_extension' => $extension,
-                    'category_name' => $result->category_name ?? 'Uncategorized',
+                    'category_name' => $this->categoryName($result->category_name),
                 ],
                 'movie_data' => [
                     'stream_id' => (int)$result->stream_id,
@@ -462,7 +465,7 @@ if (! class_exists('KPTV_Xtream_API')) {
 
             $idx = 1;
             foreach ($results as $row) {
-                $catName = !empty($row->category_name) ? $row->category_name : 'Uncategorized';
+                $catName = $this->categoryName($row->category_name);
                 $series[] = [
                     'num' => $idx,
                     'name' => $row->name,
@@ -473,7 +476,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                     'director' => '',
                     'genre' => $catName,
                     'release_date' => '',
-                    'last_modified' => $row->last_modified ?: date('Y-m-d H:i:s'),
+                    'last_modified' => $row->last_modified ?: (string)($row->added ?? 0),
                     'rating' => '',
                     'rating_5based' => 0,
                     'backdrop_path' => [],
@@ -546,7 +549,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                         'audio' => json_decode((string)$ep->se_audio, true) ?: [],
                     ],
                     'custom_sid' => $ep->se_custom_sid ?? '',
-                    'added' => (string)((int)$ep->se_added ?: time()),
+                    'added' => (string)(int)$ep->se_added,
                     'season' => $season,
                     'direct_source' => '',
                 ];
@@ -569,7 +572,7 @@ if (! class_exists('KPTV_Xtream_API')) {
 
             ksort($seasons);
 
-            $catName = !empty($result->category_name) ? $result->category_name : 'Uncategorized';
+            $catName = $this->categoryName($result->category_name);
             $catMap = $this->buildCategoryMap(self::TYPE_SERIES);
 
             $this->sendSuccess([
@@ -594,14 +597,145 @@ if (! class_exists('KPTV_Xtream_API')) {
 
 
         /**
-         * Get short EPG (empty placeholder)
+         * Return XMLTV listings for a single owned live channel.
          */
-        private function getShortEpg(): void
+        private function getShortEpg(bool $includePast): void
         {
-            // Return empty EPG data
-            $this->sendSuccess([
-                'epg_listings' => [],
+            $streamId = filter_var($_GET['stream_id'] ?? $_POST['stream_id'] ?? null, FILTER_VALIDATE_INT, [
+                'options' => ['min_range' => 1],
             ]);
+            $defaultLimit = $includePast ? 50 : 4;
+            $limit = filter_var($_GET['limit'] ?? $_POST['limit'] ?? $defaultLimit, FILTER_VALIDATE_INT, [
+                'options' => ['min_range' => 1, 'max_range' => 100, 'default' => $defaultLimit],
+            ]);
+
+            $listings = [];
+            $reader = $streamId === false ? null : $this->openEpg();
+            if ($reader === null) {
+                $this->sendSuccess(['epg_listings' => $listings]);
+                return;
+            }
+
+            try {
+                $stream = $this->query('CALL GetXtreamEpgChannel(?, ?, ?)')
+                    ->bind([$this->userId, $this->providerId, $streamId])
+                    ->single()
+                    ->fetch();
+
+                if ($stream) {
+                    $now = time();
+                    $channel = $this->epgChannelKey($stream->s_tvg_id);
+                    foreach ($this->epgProgrammes($reader, [$channel => $stream->s_tvg_id]) as $programme) {
+                        $start = $this->epgTime($programme->getAttribute('start'));
+                        $stop = $this->epgTime($programme->getAttribute('stop'));
+                        if ($start === null || (!$includePast && ($stop ?? $start) < $now)) {
+                            continue;
+                        }
+                        if (count($listings) === $limit && $start >= $listings[array_key_last($listings)]['start_timestamp']) {
+                            continue;
+                        }
+
+                        $title = '';
+                        $desc = '';
+                        while (!$programme->isEmptyElement && $programme->read() && $programme->depth > 1) {
+                            if ($programme->depth !== 2 || $programme->nodeType !== XMLReader::ELEMENT) {
+                                continue;
+                            }
+                            if ($title === '' && $programme->localName === 'title') {
+                                $title = $programme->readString();
+                            } elseif ($desc === '' && $programme->localName === 'desc') {
+                                $desc = $programme->readString();
+                            }
+                        }
+
+                        $listings[] = [
+                            'id' => $streamId . ':' . $start,
+                            'channel_id' => $stream->s_tvg_id,
+                            'title' => base64_encode($title),
+                            'description' => base64_encode($desc),
+                            'start' => date('Y-m-d H:i:s', $start),
+                            'end' => $stop === null ? '' : date('Y-m-d H:i:s', $stop),
+                            'start_timestamp' => $start,
+                            'stop_timestamp' => $stop,
+                        ];
+                        usort($listings, static fn (array $a, array $b): int => $a['start_timestamp'] <=> $b['start_timestamp']);
+                        if (count($listings) > $limit) {
+                            array_pop($listings);
+                        }
+                    }
+                }
+            } finally {
+                $reader->close();
+            }
+
+            $this->sendSuccess(['epg_listings' => $listings]);
+        }
+
+        private function openEpg(): ?XMLReader
+        {
+            if (!class_exists(XMLReader::class)) {
+                return null;
+            }
+
+            $configured = KPTV::get_setting('epg_path');
+            $path = is_string($configured) && $configured !== ''
+                ? $configured
+                : dirname(KPTV_PATH) . '/epg.xml';
+            $file = str_starts_with($path, '/') ? realpath($path) : false;
+            if ($file === false || !is_file($file) || !is_readable($file)) {
+                return null;
+            }
+
+            $reader = new XMLReader();
+            return $reader->open($file, null, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING) ? $reader : null;
+        }
+
+        private function epgChannelKey(string $id): string
+        {
+            return mb_strtolower(trim($id), 'UTF-8');
+        }
+
+        private function epgProgrammes(XMLReader $reader, array $channels): Generator
+        {
+            $root = false;
+            while ($reader->read()) {
+                if ($reader->nodeType === XMLReader::DOC_TYPE) {
+                    return;
+                }
+                if ($reader->nodeType !== XMLReader::ELEMENT) {
+                    continue;
+                }
+                if ($reader->depth === 0) {
+                    if ($root || $reader->name !== 'tv') {
+                        return;
+                    }
+                    $root = true;
+                    continue;
+                }
+                if ($root && $reader->depth === 1 && $reader->name === 'programme') {
+                    $channel = $this->epgChannelKey($reader->getAttribute('channel') ?? '');
+                    if (isset($channels[$channel])) {
+                        yield $reader;
+                    }
+                }
+            }
+        }
+
+        private function epgTime(?string $value): ?int
+        {
+            if ($value === null || !preg_match('/\A(\d{14})(?:\s+([+-]\d{4}))?\z/', trim($value), $parts)) {
+                return null;
+            }
+            $date = DateTimeImmutable::createFromFormat('!YmdHis O', $parts[1] . ' ' . ($parts[2] ?? '+0000'));
+            return $date === false || DateTimeImmutable::getLastErrors() !== false ? null : $date->getTimestamp();
+        }
+
+        /**
+         * Normalize empty category names for listings and filters.
+         */
+        private function categoryName(?string $name): string
+        {
+            return $name === null || $name === '' ? 'Uncategorized' : $name;
         }
 
         /**
@@ -625,7 +759,7 @@ if (! class_exists('KPTV_Xtream_API')) {
         private function sendSuccess($data): void
         {
             header('Content-Type: application/json');
-            header('Cache-Control: no-cache, must-revalidate');
+            header('Cache-Control: private, no-store');
             header('Access-Control-Allow-Origin: *');
             http_response_code(200);
             $flags = JSON_UNESCAPED_SLASHES;
@@ -747,7 +881,7 @@ if (! class_exists('KPTV_Xtream_API')) {
             }
 
             header('Content-Type: text/xml; charset=utf-8');
-            header('Cache-Control: no-cache');
+            header('Cache-Control: private, no-store');
             echo '<?xml version="1.0" encoding="utf-8"?>' . PHP_EOL;
             echo '<!DOCTYPE tv SYSTEM "xmltv.dtd">' . PHP_EOL;
             echo '<tv generator-info-name="KPTV Stream Manager" source-info-name="KPTV Stream Manager">';
@@ -758,14 +892,44 @@ if (! class_exists('KPTV_Xtream_API')) {
                 ->many()
                 ->fetch();
 
-            if ($results) {
-                foreach ($results as $row) {
-                    echo sprintf(
-                        '<channel id="%s"><display-name>%s</display-name><icon src="%s" /></channel>',
-                        htmlspecialchars($row->s_tvg_id),
-                        htmlspecialchars($row->s_name),
-                        htmlspecialchars($row->s_tvg_logo ?? '')
-                    ) . PHP_EOL;
+            $channels = [];
+            foreach ($results ?: [] as $row) {
+                $channels[$this->epgChannelKey($row->s_tvg_id)][] = $row->s_tvg_id;
+                echo sprintf(
+                    '<channel id="%s"><display-name>%s</display-name><icon src="%s" /></channel>',
+                    htmlspecialchars($row->s_tvg_id, ENT_QUOTES | ENT_XML1 | ENT_SUBSTITUTE),
+                    htmlspecialchars($row->s_name, ENT_QUOTES | ENT_XML1 | ENT_SUBSTITUTE),
+                    htmlspecialchars($row->s_tvg_logo ?? '', ENT_QUOTES | ENT_XML1 | ENT_SUBSTITUTE)
+                ) . PHP_EOL;
+            }
+
+            $reader = $channels ? $this->openEpg() : null;
+            if ($reader !== null) {
+                try {
+                    foreach ($this->epgProgrammes($reader, $channels) as $programme) {
+                        $source = $programme->getAttribute('channel') ?? '';
+                        $xml = $programme->readOuterXml();
+                        foreach ($channels[$this->epgChannelKey($source)] as $id) {
+                            if ($source === $id) {
+                                echo $xml . PHP_EOL;
+                                continue;
+                            }
+
+                            $escaped = htmlspecialchars($id, ENT_QUOTES | ENT_XML1 | ENT_SUBSTITUTE);
+                            $rewritten = preg_replace_callback(
+                                '/\A(<programme\b(?:"[^"]*"|\x27[^\x27]*\x27|[^"\x27>])*?\s+channel=)(["\x27]).*?\2/s',
+                                static fn (array $match): string => $match[1] . '"' . $escaped . '"',
+                                $xml,
+                                1,
+                                $replacements
+                            );
+                            if ($replacements === 1) {
+                                echo $rewritten . PHP_EOL;
+                            }
+                        }
+                    }
+                } finally {
+                    $reader->close();
                 }
             }
 

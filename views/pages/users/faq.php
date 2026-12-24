@@ -182,12 +182,11 @@ KPTV::pull_header();
                         <li>Enter your username and email address</li>
                         <li>Complete the reCAPTCHA verification</li>
                         <li>Click "Reset Your Password"</li>
-                        <li>Check your email for the new temporary password</li>
-                        <li>Log in with the temporary password</li>
-                        <li><strong>Important:</strong> Change the temporary password immediately after logging in</li>
+                        <li>Open the reset link in your email and choose a new password</li>
+                        <li>Sign in with your new password</li>
                     </ol>
                     <div class="uk-alert-warning dark-version" uk-alert>
-                        <p><strong>Security Note:</strong> Temporary passwords are only meant for immediate use. Change it to a secure password of your choice as soon as possible.</p>
+                        <p><strong>Security Note:</strong> The reset link expires after 30 minutes and can be used once. Completing the reset signs out existing sessions.</p>
                     </div>
                 </div>
             </li>

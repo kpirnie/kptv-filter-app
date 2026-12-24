@@ -20,7 +20,7 @@ $dbconf = (array) \KPTV::get_setting('database');
 // fire up the datatables class
 $dt = new \KPT\DataTables($dbconf);
 
-// prepare the admin add request before the generic insert handler
+// verify the DataTables token before processing admin account changes
 $action = $_POST['action'] ?? '';
 if (!is_string($action) || ($action !== '' && !preg_match('/\A[a-zA-Z0-9_.-]+\z/', $action))) {
     http_response_code(400);
@@ -29,7 +29,7 @@ if (!is_string($action) || ($action !== '' && !preg_match('/\A[a-zA-Z0-9_.-]+\z/
     exit;
 }
 
-if ($action === 'add_record') {
+if (in_array($action, ['add_record', 'delete_record'], true)) {
     $token = $_SERVER['HTTP_X_KPT_DATATABLES_TOKEN'] ?? $_POST['_token'] ?? '';
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !is_string($token) || !hash_equals($dt->getCsrfToken(), $token)) {
         http_response_code(403);
@@ -37,7 +37,9 @@ if ($action === 'add_record') {
         echo json_encode(['success' => false, 'message' => 'Invalid or missing security token']);
         exit;
     }
+}
 
+if ($action === 'add_record') {
     $password = $_POST['u_pass'] ?? null;
     $username = $_POST['u_name'] ?? null;
     $email = $_POST['u_email'] ?? null;
@@ -70,10 +72,32 @@ if (in_array($dataTableAction, ['fetch_record', 'edit_record', 'inline_edit', 'd
 $selfFields = ['u_role', 'u_active', 'locked_until'];
 $isSelf = $targetId === (int)$userId;
 
-if ($isSelf && $action === 'delete_record') {
-    http_response_code(403);
+if ($action === 'delete_record') {
     header('Content-Type: application/json');
-    echo json_encode(['success' => false, 'message' => 'You cannot delete your own account.']);
+    if ($targetId === false || $isSelf) {
+        http_response_code($isSelf ? 403 : 400);
+        echo json_encode([
+            'success' => false,
+            'message' => $isSelf ? 'You cannot delete your own account.' : 'Valid record ID is required.',
+        ]);
+        exit;
+    }
+
+    try {
+        $result = $dt->getDatabase()->query('CALL DeleteManagedUser(?, ?)')
+            ->bind([$targetId, $userId])
+            ->single()
+            ->fetch();
+        $affected = (int)($result->affected ?? 0);
+        echo json_encode([
+            'success' => $affected === 1,
+            'message' => $affected === 1 ? 'Record deleted successfully' : 'Record not found',
+            'affected_rows' => $affected,
+        ]);
+    } catch (\Exception) {
+        http_response_code(500);
+        echo json_encode(['success' => false, 'message' => 'Failed to delete account.']);
+    }
     exit;
 }
 

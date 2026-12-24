@@ -838,7 +838,7 @@ if (! class_exists('KPTV_User')) {
          */
         private function processErrors(array $errors): void
         {
-            $referrer = \KPT\Http::getUserReferer();
+            $referrer = KPTV::get_local_referer();
             $message = '<ul class="uk-list uk-list-disc">';
 
             foreach ($errors as $error) {
@@ -847,7 +847,7 @@ if (! class_exists('KPTV_User')) {
             $message .= '</ul>';
 
             KPTV::message_with_redirect(
-                $referrer ?? '/',
+                $referrer,
                 'danger',
                 $message
             );

@@ -49,7 +49,7 @@ A self-hosted PHP app for managing IPTV providers, filtering streams, and export
 - Web server:
   - Nginx or Apache (HTTPS strongly recommended)
 - Database:
-  - **MySQL/MariaDB**
+  - **MariaDB** with JSON_TABLE and the utf8mb4_uca1400_ai_ci collation
 
 ---
 
@@ -115,19 +115,22 @@ Create `config.json` with values appropriate for your deployment. Example:
 
 **Notes**
 
-- `mainkey` and `mainsecret` are used for encrypting/decrypting IDs used in exported URLs and app auth tokens. Use strong random values.
+- `mainkey` and `mainsecret` are used by the app’s encryption helpers. Use strong random values.
 - The login cookie is set with `secure: true`, so **HTTPS is expected**.
 
 ### 4) Initialize the database
 
-1) Create database + user.
-2) Import schema from [`assets/schema.sql`](https://github.com/kpirnie/kptv-filter-app/blob/main/assets/schema.sql).
+1. Create an empty database and the application database account.
+2. Import [schema.sql](assets/schema.sql), then [routine.sql](assets/routine.sql).
 
 ```bash
-mysql -u root -p < assets/schema.sql
+mariadb --user=admin --password kptv < assets/schema.sql
+mariadb --user=admin --password kptv < assets/routine.sql
 ```
 
-> The MySQL schema includes stored procedures used by the CLI cleanup action.
+Use the database name configured in `config.json`. The application account needs the table privileges used by the app and `EXECUTE` on the routines, which run with invoker privileges. The shared DataTables library still performs dynamic filtering, sorting, and CRUD under those table privileges.
+
+`schema.sql` drops and recreates the tables. Use it only for a fresh installation. For an existing installation, back up the database, apply any required table changes separately, then install the updated routines and verify the application account’s grants.
 
 ### 5) Point your web server at the project root
 
@@ -209,6 +212,8 @@ php sync/kptv-sync.php testmissing --check-all
 php sync/kptv-sync.php fixup --ignore logo,channel
 ```
 
+The CLI returns a nonzero exit code when an action or any selected provider fails.
+
 ### 5) Automate sync with cron (example)
 
 Run every 6 hours:
@@ -240,15 +245,15 @@ Examples:
 
 KPTV authenticates like this:
 
-- **Username** = **Provider ID** (numeric)
-- **Password** = **Encrypted User Token** (your user ID encrypted via `mainkey/mainsecret`)
+- **Username** = **Provider ID** (numeric), or `0` for all of your providers
+- **Password** = **Export token** from the app
 
 In most IPTV apps that support Xtream Codes:
 
 - **Server/Host/URL**: `https://your-domain.example`  
   (apps that auto-append `/player_api.php` will work against KPTV’s `/player_api.php`)
 - **Username**: provider ID (from the Providers page)
-- **Password**: your encrypted user token (from the app UI)
+- **Password**: your export token from the app
 
 > If your IPTV app allows specifying the full API path, you can set the server URL to `https://your-domain.example/xc` instead.
 
@@ -273,9 +278,21 @@ The app also supports direct M3U exports via routes under:
 
 Where:
 
-- `{user}` is your encrypted user token
+- `{user}` is your export token
 - `{provider}` is a provider ID (numeric)
-- `{which}` is one of: `live`, `series`, `vod`
+- `{which}` is `live` (live and 24/7), `series` (24/7), `vod`, `episodes` (series episodes), or `all` (live, 24/7, VOD, and episodes).
+
+---
+
+## XMLTV guide
+
+Run the EPG merger with a local output file readable by PHP. By default, the web app looks for `epg.xml` beside the app document root. To use an existing output location, set `epg_path` in `config.json` to its absolute path. Keep the file outside the document root so the web server does not serve the full guide directly.
+
+```bash
+epg-sync --input /path/to/xmltv --output /path/to/merged/epg.xml
+```
+
+With PHP’s XMLReader extension enabled, `/xmltv.php` and the Xtream EPG actions include programmes for active channels in the authenticated scope. The source guide’s channel IDs must match your stream TVG IDs. Without a readable guide or XMLReader, XMLTV still lists channels and the Xtream EPG actions return empty listings.
 
 ---
 

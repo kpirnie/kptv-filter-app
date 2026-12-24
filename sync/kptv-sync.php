@@ -471,7 +471,11 @@ try {
 } catch (\Throwable $e) {
     echo "Fatal error: {$e->getMessage()}\n";
     if (isset($options['debug']) && $options['debug']) {
-        echo $e->getTraceAsString() . "\n";
+        foreach ($e->getTrace() as $index => $frame) {
+            $location = isset($frame['file']) ? $frame['file'] . ':' . ($frame['line'] ?? 0) : '[internal]';
+            $function = ($frame['class'] ?? '') . ($frame['type'] ?? '') . $frame['function'];
+            echo "#{$index} {$location} {$function}()\n";
+        }
     }
     exit(1);
 }

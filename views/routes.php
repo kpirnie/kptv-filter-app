@@ -95,7 +95,7 @@ $middlewareDefinitions = [
                 exit;
             }
             KPTV::message_with_redirect(
-                \KPT\Http::getUserReferer() ?: '/',
+                KPTV::get_local_referer(),
                 'danger',
                 'Invalid security token. Please try again.'
             );

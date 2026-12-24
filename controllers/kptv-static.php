@@ -754,6 +754,27 @@ if (! class_exists('KPTV_Static')) {
             return $current == $expected ? 'selected' : '';
         }
 
+        /**
+         * Use the referer only when it belongs to the configured app origin.
+         */
+        public static function get_local_referer(): string
+        {
+            $referer = \KPT\Http::getUserReferer();
+            $target = parse_url($referer);
+            $origin = parse_url(KPTV_URI);
+
+            if (!isset($target['scheme'], $target['host'], $origin['scheme'], $origin['host'])
+                || isset($target['user']) || isset($target['pass'])
+                || str_contains($referer, '\\') || preg_match('~[\x00-\x20\x7f]~', $referer)
+                || strcasecmp($target['scheme'], $origin['scheme']) !== 0
+                || strcasecmp($target['host'], $origin['host']) !== 0) {
+                return '/';
+            }
+
+            $defaultPort = strcasecmp($origin['scheme'], 'https') === 0 ? 443 : 80;
+            return ($target['port'] ?? $defaultPort) === ($origin['port'] ?? $defaultPort) ? $referer : '/';
+        }
+
         /** 
          * message_with_redirect
          * 

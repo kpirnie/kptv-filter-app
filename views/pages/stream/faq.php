@@ -155,17 +155,17 @@ KPTV::pull_header();
                                 </tr>
                                 <tr>
                                     <td><strong>Username</strong></td>
-                                    <td>Your encrypted user string (shown on the providers page)</td>
+                                    <td>The provider ID shown on the Providers page, or 0 for all of your providers</td>
                                 </tr>
                                 <tr>
                                     <td><strong>Password</strong></td>
-                                    <td>The provider ID number (shown on the providers page)</td>
+                                    <td>Your app export token</td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
                     <div class="uk-alert-success dark-version" uk-alert>
-                        <p><strong>Important:</strong> Each provider has its own unique Password (provider ID). This ensures you only see streams from that specific provider in your IPTV app.</p>
+                        <p><strong>Important:</strong> Use the provider ID as the username to limit the playlist to that provider.</p>
                     </div>
                 </div>
             </li>
@@ -196,9 +196,9 @@ KPTV::pull_header();
                     <ul class="uk-list uk-list-bullet">
                         <li>Streams are organized into categories automatically</li>
                         <li>Supports Live, VOD, and Series separately</li>
-                        <li>Better app integration with channel logos and EPG</li>
+                        <li>Channel logos and XMLTV channel identifiers</li>
                         <li>Apps can refresh stream lists without re-adding</li>
-                        <li>Provider-specific filtering using the password field</li>
+                        <li>Provider-specific access using the username field</li>
                     </ul>
                     <p><strong>M3U Playlist:</strong></p>
                     <ul class="uk-list uk-list-bullet">
@@ -231,10 +231,10 @@ KPTV::pull_header();
                 <div class="uk-accordion-content">
                     <p><strong>Common issues and solutions:</strong></p>
                     <ul class="uk-list uk-list-bullet">
-                        <li><strong>Authentication error:</strong> Double-check your Domain, Username, and Password from the providers page. Make sure you're using the correct provider ID as the password.</li>
+                        <li><strong>Authentication error:</strong> Double-check your Domain, Username, and Password from the providers page. Use the provider ID as the username and your export token as the password.</li>
                         <li><strong>No streams showing:</strong> Make sure you have active streams for that provider. Check that streams are marked as "Active".</li>
                         <li><strong>Streams buffering/not playing:</strong> This is usually a provider issue, not KPTV. Test the stream directly using the play button in the web interface.</li>
-                        <li><strong>Categories empty:</strong> Streams need a TVG Group assigned to appear in categories.</li>
+                        <li><strong>Categories empty:</strong> Active streams without a TVG Group appear under Uncategorized.</li>
                         <li><strong>"Invalid login" or similar:</strong> Verify the Domain includes <code>/xc</code> at the end (e.g., <code><?php echo rtrim(KPTV_URI, '/'); ?>/xc</code>).</li>
                     </ul>
                     <div class="uk-alert-primary dark-version" uk-alert>

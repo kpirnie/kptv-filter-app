@@ -79,6 +79,15 @@ $dt->table('kptv_stream_providers p')
     ->footerAggregate('stream_count', 'sum', 'all', 'Total Streams')
 ;
 
+// Provider deletions must use the scoped cleanup callbacks.
+$action = $_POST['action'] ?? $_GET['action'] ?? null;
+if (is_string($action) && preg_replace('/[^a-zA-Z0-9_.-]/', '', trim($action)) === 'delete_record') {
+    http_response_code(400);
+    header('Content-Type: application/json');
+    echo json_encode(['success' => false, 'message' => 'Use the provider removal action.']);
+    exit;
+}
+
 // Handle AJAX requests (before any HTML output)
 \KPTV::handleDataTableAjax($dt);
 

@@ -20,17 +20,24 @@ CREATE PROCEDURE `ActivatePendingAccount` (IN `p_email` VARCHAR(512) CHARACTER S
 END$$
 
 DROP PROCEDURE IF EXISTS `BackfillSyncStreamGroup`$$
-CREATE PROCEDURE `BackfillSyncStreamGroup` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_group` VARCHAR(1024), IN `p_type` TINYINT, IN `p_name` VARCHAR(1024), IN `p_uri` VARCHAR(2048))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `BackfillSyncStreamGroup` (IN p_user_id BIGINT, IN p_provider_id BIGINT, IN p_stream_id BIGINT, IN p_group VARCHAR(1024), IN p_type TINYINT, IN p_name VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci,
+    IN p_uri VARCHAR(2048) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)
+MODIFIES SQL DATA SQL SECURITY INVOKER
+BEGIN
     UPDATE kptv_streams
     SET s_tvg_group = p_group, s_updated = s_updated
-    WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg
+    WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_stream_id
         AND s_type_id = p_type AND s_orig_name = p_name AND s_stream_uri = p_uri
         AND COALESCE(s_tvg_group, '') = '';
     SELECT ROW_COUNT() AS affected;
 END$$
 
 DROP PROCEDURE IF EXISTS `ChangeActiveUserPassword`$$
-CREATE PROCEDURE `ChangeActiveUserPassword` (IN `p_new_hash` CHAR(97), IN `p_user_id` BIGINT, IN `p_current_hash` CHAR(97))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `ChangeActiveUserPassword` (
+    IN p_new_hash VARCHAR(255), IN p_user_id BIGINT, IN p_current_hash VARBINARY(255)
+)
+MODIFIES SQL DATA SQL SECURITY INVOKER
+BEGIN
     UPDATE kptv_users
     SET u_pass = p_new_hash, session_token = NULL, password_reset_hash = NULL,
         password_reset_expires = NULL, login_attempts = 0, locked_until = NULL,
@@ -182,19 +189,32 @@ CREATE PROCEDURE `CreatePendingAccount` (IN `p_username` VARCHAR(128) CHARACTER 
 END$$
 
 DROP PROCEDURE IF EXISTS `DeleteAllMissing`$$
-CREATE PROCEDURE `DeleteAllMissing` ()   BEGIN
-    
-    DELETE FROM `kptv_streams`
-    WHERE `id` IN (
-        SELECT `stream_id` FROM `kptv_stream_missing`
-        WHERE `stream_id` > 0
-    );
-    
-    TRUNCATE `kptv_stream_missing`;
+CREATE PROCEDURE `DeleteAllMissing` ()
+MODIFIES SQL DATA SQL SECURITY INVOKER
+BEGIN
+    DELETE m, s, e
+    FROM `kptv_stream_missing` m
+    LEFT JOIN `kptv_streams` s
+        ON s.`id` = m.`stream_id`
+        AND m.`stream_id` > 0
+        AND s.`u_id` = m.`u_id`
+        AND s.`p_id` = m.`p_id`
+    LEFT JOIN `kptv_stream_episodes` e
+        ON e.`s_id` = s.`id`
+        AND e.`u_id` = s.`u_id`
+        AND e.`p_id` = s.`p_id`;
 END$$
 
 DROP PROCEDURE IF EXISTS `DeleteManagedUser`$$
-CREATE PROCEDURE `DeleteManagedUser` (IN `p_user_id` BIGINT, IN `p_current_user_id` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `DeleteManagedUser` (IN p_user_id BIGINT, IN p_current_user_id BIGINT)
+MODIFIES SQL DATA SQL SECURITY INVOKER
+BEGIN
+    DECLARE v_provider_id BIGINT;
+    DECLARE v_affected INT;
+    DECLARE v_done BOOLEAN DEFAULT FALSE;
+    DECLARE providers CURSOR FOR
+        SELECT id FROM kptv_stream_providers WHERE u_id = p_user_id ORDER BY id FOR UPDATE;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_done = TRUE;
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
         ROLLBACK;
@@ -206,14 +226,25 @@ CREATE PROCEDURE `DeleteManagedUser` (IN `p_user_id` BIGINT, IN `p_current_user_
     END IF;
 
     START TRANSACTION;
-    DELETE FROM kptv_stream_providers WHERE u_id = p_user_id;
+    OPEN providers;
+    lock_providers: LOOP
+        FETCH providers INTO v_provider_id;
+        IF v_done THEN
+            LEAVE lock_providers;
+        END IF;
+    END LOOP;
+    CLOSE providers;
+
     DELETE FROM kptv_stream_episodes WHERE u_id = p_user_id;
     DELETE FROM kptv_stream_missing WHERE u_id = p_user_id;
     DELETE FROM kptv_stream_temp WHERE u_id = p_user_id;
     DELETE FROM kptv_streams WHERE u_id = p_user_id;
     DELETE FROM kptv_stream_filters WHERE u_id = p_user_id;
+    DELETE FROM kptv_stream_providers WHERE u_id = p_user_id;
     DELETE FROM kptv_users WHERE id = p_user_id;
+    SET v_affected = ROW_COUNT();
     COMMIT;
+    SELECT v_affected AS affected;
 END$$
 
 DROP PROCEDURE IF EXISTS `DeleteSyncEpisodes`$$
@@ -302,14 +333,25 @@ WHERE `password_reset_hash` = UNHEX(`p_reset_hash`)
     AND `u_active` = 1$$
 
 DROP PROCEDURE IF EXISTS `GetSyncSeriesParent`$$
-CREATE PROCEDURE `GetSyncSeriesParent` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_series_id` VARCHAR(2048))  READS SQL DATA SQL SECURITY INVOKER SELECT s_series_modified FROM kptv_streams
-WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg AND s_type_id = 10 AND s_active = 1 AND s_extras = p_series_id$$
+CREATE PROCEDURE `GetSyncSeriesParent` (IN p_user_id BIGINT, IN p_provider_id BIGINT, IN p_stream_id BIGINT, IN p_series_id VARCHAR(2048) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)
+READS SQL DATA SQL SECURITY INVOKER
+SELECT s_series_modified FROM kptv_streams
+WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_stream_id AND s_type_id = 10 AND s_active = 1 AND s_extras = p_series_id$$
+
+DROP PROCEDURE IF EXISTS `GetXtreamEpgChannel`$$
+CREATE PROCEDURE `GetXtreamEpgChannel` (IN p_user_id BIGINT, IN p_provider_id BIGINT, IN p_stream_id BIGINT)
+READS SQL DATA SQL SECURITY INVOKER
+SELECT s_tvg_id
+FROM kptv_streams
+WHERE u_id = p_user_id AND (p_provider_id IS NULL OR p_id = p_provider_id)
+    AND id = p_stream_id AND s_active = 1 AND s_other = 0 AND s_type_id IN (0, 5)
+    AND s_tvg_id <> ''$$
 
 DROP PROCEDURE IF EXISTS `GetXtreamEpisodeUri`$$
 CREATE PROCEDURE `GetXtreamEpisodeUri` (IN `p_episode_id` DECIMAL(20,0), IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_series_type` TINYINT)  READS SQL DATA SQL SECURITY INVOKER SELECT a.se_stream_uri
 FROM kptv_stream_episodes a
 INNER JOIN kptv_streams b ON b.id = a.s_id AND b.u_id = a.u_id AND b.p_id = a.p_id
-WHERE a.id = p_episode_id AND a.u_id = p_user_id AND b.s_active = 1 AND b.s_type_id = p_series_type
+WHERE a.id = p_episode_id AND a.u_id = p_user_id AND b.s_active = 1 AND b.s_other = 0 AND b.s_type_id = p_series_type
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)$$
 
 DROP PROCEDURE IF EXISTS `GetXtreamSeriesInfo`$$
@@ -320,13 +362,13 @@ a.s_name as name,
 COALESCE(NULLIF(a.s_tvg_logo, ''), 'https://cdn.kevp.us/tv/kptv-icon.svg') as cover,
 a.s_tvg_group as category_name
 FROM kptv_streams a
-WHERE a.id = p_stream_id AND a.u_id = p_user_id AND a.s_active = 1 AND a.s_type_id = 10
+WHERE a.id = p_stream_id AND a.u_id = p_user_id AND a.s_active = 1 AND a.s_other = 0 AND a.s_type_id = 10
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)$$
 
 DROP PROCEDURE IF EXISTS `GetXtreamStreamUri`$$
 CREATE PROCEDURE `GetXtreamStreamUri` (IN `p_stream_id` DECIMAL(20,0), IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_types` JSON)  READS SQL DATA SQL SECURITY INVOKER SELECT s_stream_uri
 FROM kptv_streams
-WHERE id = p_stream_id AND u_id = p_user_id AND s_active = 1
+WHERE id = p_stream_id AND u_id = p_user_id AND s_active = 1 AND s_other = 0
     AND (p_provider_id IS NULL OR p_id = p_provider_id)
     AND s_type_id IN (SELECT stream_type FROM JSON_TABLE(p_types, '$[*]' COLUMNS (stream_type TINYINT PATH '$')) AS types)$$
 
@@ -339,7 +381,7 @@ COALESCE(NULLIF(a.s_tvg_logo, ''), 'https://cdn.kevp.us/tv/kptv-icon.svg') as st
 a.s_tvg_group as category_name,
 a.s_extras as container_extension
 FROM kptv_streams a
-WHERE a.id = p_stream_id AND a.u_id = p_user_id AND a.s_active = 1 AND a.s_type_id = 4
+WHERE a.id = p_stream_id AND a.u_id = p_user_id AND a.s_active = 1 AND a.s_other = 0 AND a.s_type_id = 4
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)$$
 
 DROP PROCEDURE IF EXISTS `InsertSyncEpisodes`$$
@@ -392,7 +434,7 @@ FROM JSON_TABLE(p_rows, '$[*]' COLUMNS (
         s_type_id tinyint(4) PATH '$.s_type_id',
         s_orig_name varchar(1024) PATH '$.s_orig_name',
         s_stream_uri varchar(2048) PATH '$.s_stream_uri',
-        s_tvg_id varchar(512) PATH '$.s_tvg_id',
+        s_tvg_id VARCHAR(1024) PATH '$.s_tvg_id',
         s_tvg_logo varchar(2048) PATH '$.s_tvg_logo',
         s_extras varchar(2048) PATH '$.s_extras',
         s_group varchar(1024) PATH '$.s_group'
@@ -559,16 +601,22 @@ CREATE PROCEDURE `ListSyncSeriesParents` (IN `p_user_id` BIGINT, IN `p_provider_
 WHERE u_id = p_user_id AND p_id = p_provider_id AND s_type_id = 10 AND s_active = 1$$
 
 DROP PROCEDURE IF EXISTS `ListXtreamCategories`$$
-CREATE PROCEDURE `ListXtreamCategories` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_types` JSON)  READS SQL DATA SQL SECURITY INVOKER SELECT DISTINCT s_tvg_group AS category_name
+CREATE PROCEDURE `ListXtreamCategories` (
+    IN p_user_id BIGINT, IN p_provider_id BIGINT, IN p_types JSON
+)
+READS SQL DATA SQL SECURITY INVOKER
+SELECT DISTINCT s_tvg_group AS category_name
 FROM kptv_streams
-WHERE u_id = p_user_id AND s_active = 1 AND (p_provider_id IS NULL OR p_id = p_provider_id)
-    AND s_type_id IN (SELECT stream_type FROM JSON_TABLE(p_types, '$[*]' COLUMNS (stream_type TINYINT PATH '$')) AS types)$$
+WHERE u_id = p_user_id AND s_active = 1 AND s_other = 0 AND (p_provider_id IS NULL OR p_id = p_provider_id)
+    AND s_type_id IN (SELECT stream_type FROM JSON_TABLE(p_types, '$[*]' COLUMNS (stream_type TINYINT PATH '$')) AS types)
+ORDER BY category_name$$
 
 DROP PROCEDURE IF EXISTS `ListXtreamLiveStreams`$$
 CREATE PROCEDURE `ListXtreamLiveStreams` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_category` VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)  READS SQL DATA SQL SECURITY INVOKER SELECT
 a.id as stream_id,
 a.s_channel as num,
 a.s_name as name,
+UNIX_TIMESTAMP(a.s_created) AS added,
 a.s_stream_uri as direct_source,
 a.s_tvg_id as epg_channel_id,
 COALESCE(NULLIF(a.s_tvg_logo, ''), 'https://cdn.kevp.us/tv/kptv-icon.svg') as stream_icon,
@@ -577,7 +625,7 @@ b.sp_priority as stream_type,
 a.s_extras as custom_sid
 FROM kptv_streams a
 LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id AND b.u_id = a.u_id
-WHERE a.u_id = p_user_id AND a.s_active = 1 AND a.s_type_id IN (0, 5)
+WHERE a.u_id = p_user_id AND a.s_active = 1 AND a.s_other = 0 AND a.s_type_id IN (0, 5)
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)
     AND (p_category IS NULL OR COALESCE(NULLIF(a.s_tvg_group, ''), 'Uncategorized') = p_category)
 ORDER BY b.sp_priority, a.s_name ASC$$
@@ -587,6 +635,7 @@ CREATE PROCEDURE `ListXtreamSeries` (IN `p_user_id` BIGINT, IN `p_provider_id` B
 a.id as series_id,
 a.s_channel as num,
 a.s_name as name,
+UNIX_TIMESTAMP(a.s_created) AS added,
 a.s_stream_uri as direct_source,
 COALESCE(NULLIF(a.s_tvg_logo, ''), 'https://cdn.kevp.us/tv/kptv-icon.svg') as cover,
 a.s_series_modified as last_modified,
@@ -594,7 +643,7 @@ a.s_tvg_group as category_name,
 b.sp_priority as stream_type
 FROM kptv_streams a
 LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id AND b.u_id = a.u_id
-WHERE a.u_id = p_user_id AND a.s_active = 1 AND a.s_type_id = 10
+WHERE a.u_id = p_user_id AND a.s_active = 1 AND a.s_other = 0 AND a.s_type_id = 10
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)
     AND (p_category IS NULL OR COALESCE(NULLIF(a.s_tvg_group, ''), 'Uncategorized') = p_category)
 ORDER BY b.sp_priority, a.s_name ASC$$
@@ -628,6 +677,7 @@ CREATE PROCEDURE `ListXtreamVodStreams` (IN `p_user_id` BIGINT, IN `p_provider_i
 a.id as stream_id,
 a.s_channel as num,
 a.s_name as name,
+UNIX_TIMESTAMP(a.s_created) AS added,
 a.s_stream_uri as direct_source,
 COALESCE(NULLIF(a.s_tvg_logo, ''), 'https://cdn.kevp.us/tv/kptv-icon.svg') as stream_icon,
 a.s_tvg_group as category_name,
@@ -635,7 +685,7 @@ b.sp_priority as stream_type,
 a.s_extras as container_extension
 FROM kptv_streams a
 LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id AND b.u_id = a.u_id
-WHERE a.u_id = p_user_id AND a.s_active = 1 AND a.s_type_id = 4
+WHERE a.u_id = p_user_id AND a.s_active = 1 AND a.s_other = 0 AND a.s_type_id = 4
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)
     AND (p_category IS NULL OR COALESCE(NULLIF(a.s_tvg_group, ''), 'Uncategorized') = p_category)
 ORDER BY b.sp_priority, a.s_name ASC$$
@@ -645,7 +695,7 @@ CREATE PROCEDURE `ListXtreamXmltvChannels` (IN `p_user_id` BIGINT, IN `p_provide
 FROM kptv_streams s
 INNER JOIN (
     SELECT MIN(id) AS id FROM kptv_streams
-    WHERE u_id = p_user_id AND s_active = 1 AND s_type_id = 0 AND s_tvg_id <> ''
+    WHERE u_id = p_user_id AND s_active = 1 AND s_other = 0 AND s_type_id IN (0, 5) AND s_tvg_id <> ''
         AND (p_provider_id IS NULL OR p_id = p_provider_id)
     GROUP BY s_tvg_id
 ) channels ON s.id = channels.id$$
@@ -927,6 +977,71 @@ CREATE PROCEDURE `UpdateSyncStreamUri` (IN `p_user_id` BIGINT, IN `p_provider_id
     UPDATE kptv_streams
     SET s_stream_uri = p_uri, s_extras = p_extras, s_updated = s_updated
     WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg;
+    SELECT ROW_COUNT() AS affected;
+END$$
+
+DROP PROCEDURE IF EXISTS `ListSyncFixupStreams`$$
+CREATE PROCEDURE `ListSyncFixupStreams` (IN p_user_id BIGINT, IN p_provider_id BIGINT)
+READS SQL DATA SQL SECURITY INVOKER
+SELECT id, s_updated, s_orig_name, s_stream_uri, s_tvg_id, s_type_id, s_other,
+    s_tvg_logo, s_tvg_group, s_name, s_channel, s_guide
+FROM kptv_streams
+WHERE u_id = p_user_id AND (p_provider_id IS NULL OR p_id = p_provider_id)$$
+
+DROP PROCEDURE IF EXISTS `UpdateSyncFixupStream`$$
+CREATE PROCEDURE `UpdateSyncFixupStream` (
+    IN p_user_id BIGINT, IN p_provider_id BIGINT, IN p_stream_id BIGINT,
+    IN p_previous JSON, IN p_changes JSON, IN p_updated DATETIME
+)
+MODIFIES SQL DATA SQL SECURITY INVOKER
+BEGIN
+    UPDATE kptv_streams AS stream
+    INNER JOIN JSON_TABLE(p_previous, '$' COLUMNS (
+        s_updated DATETIME PATH '$.s_updated',
+        s_orig_name VARCHAR(1024) PATH '$.s_orig_name',
+        s_stream_uri VARCHAR(2048) PATH '$.s_stream_uri',
+        s_tvg_id VARCHAR(1024) PATH '$.s_tvg_id',
+        s_type_id TINYINT PATH '$.s_type_id',
+        s_other TINYINT PATH '$.s_other',
+        s_tvg_logo VARCHAR(2048) PATH '$.s_tvg_logo',
+        s_tvg_group VARCHAR(1024) PATH '$.s_tvg_group',
+        s_name VARCHAR(1024) PATH '$.s_name',
+        s_channel VARCHAR(64) PATH '$.s_channel',
+        s_guide INT PATH '$.s_guide'
+    )) AS previous ON stream.id = p_stream_id
+    INNER JOIN JSON_TABLE(p_changes, '$' COLUMNS (
+        s_tvg_id VARCHAR(1024) PATH '$.s_tvg_id',
+        has_s_tvg_id TINYINT EXISTS PATH '$.s_tvg_id',
+        s_tvg_logo VARCHAR(2048) PATH '$.s_tvg_logo',
+        has_s_tvg_logo TINYINT EXISTS PATH '$.s_tvg_logo',
+        s_tvg_group VARCHAR(1024) PATH '$.s_tvg_group',
+        has_s_tvg_group TINYINT EXISTS PATH '$.s_tvg_group',
+        s_name VARCHAR(1024) PATH '$.s_name',
+        has_s_name TINYINT EXISTS PATH '$.s_name',
+        s_channel VARCHAR(64) PATH '$.s_channel',
+        has_s_channel TINYINT EXISTS PATH '$.s_channel',
+        s_guide INT PATH '$.s_guide',
+        has_s_guide TINYINT EXISTS PATH '$.s_guide'
+    )) AS changes ON TRUE
+    SET stream.s_tvg_id = IF(changes.has_s_tvg_id, changes.s_tvg_id, stream.s_tvg_id),
+        stream.s_tvg_logo = IF(changes.has_s_tvg_logo, changes.s_tvg_logo, stream.s_tvg_logo),
+        stream.s_tvg_group = IF(changes.has_s_tvg_group, changes.s_tvg_group, stream.s_tvg_group),
+        stream.s_name = IF(changes.has_s_name, changes.s_name, stream.s_name),
+        stream.s_channel = IF(changes.has_s_channel, changes.s_channel, stream.s_channel),
+        stream.s_guide = IF(changes.has_s_guide, changes.s_guide, stream.s_guide),
+        stream.s_updated = p_updated
+    WHERE stream.u_id = p_user_id AND (p_provider_id IS NULL OR stream.p_id = p_provider_id)
+        AND (stream.s_updated <=> previous.s_updated)
+        AND (BINARY stream.s_orig_name <=> BINARY previous.s_orig_name)
+        AND (BINARY stream.s_stream_uri <=> BINARY previous.s_stream_uri)
+        AND (BINARY stream.s_tvg_id <=> BINARY previous.s_tvg_id)
+        AND (stream.s_type_id <=> previous.s_type_id)
+        AND (stream.s_other <=> previous.s_other)
+        AND (NOT changes.has_s_tvg_logo OR (BINARY stream.s_tvg_logo <=> BINARY previous.s_tvg_logo))
+        AND (NOT changes.has_s_tvg_group OR (BINARY stream.s_tvg_group <=> BINARY previous.s_tvg_group))
+        AND (NOT changes.has_s_name OR (BINARY stream.s_name <=> BINARY previous.s_name))
+        AND (NOT changes.has_s_channel OR (BINARY stream.s_channel <=> BINARY previous.s_channel))
+        AND (NOT changes.has_s_guide OR (stream.s_guide <=> previous.s_guide));
     SELECT ROW_COUNT() AS affected;
 END$$
 
