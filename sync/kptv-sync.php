@@ -72,7 +72,7 @@ class IptvSyncApp
                             try {
                                 echo "Syncing {$label} streams...\n";
                                 $totalSynced += $this->syncEngine->syncProvider($provider, $type);
-                            } catch (\Exception $e) {
+                            } catch (\Throwable $e) {
                                 $providerFailed = true;
                                 $totalErrors++;
                                 echo "Error syncing {$label} for provider {$provider['id']}: {$e->getMessage()}\n";
@@ -82,14 +82,14 @@ class IptvSyncApp
                         if (!$providerFailed) {
                             try {
                                 $this->providerManager->updateLastSynced((int)$provider['u_id'], (int)$provider['id']);
-                            } catch (\Exception $e) {
+                            } catch (\Throwable $e) {
                                 $totalErrors++;
                                 echo "Could not record last sync for provider {$provider['id']}: {$e->getMessage()}\n";
                             }
                         }
                     }
                 );
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $totalErrors++;
                 echo "Could not sync provider {$provider['id']}: {$e->getMessage()}\n";
             }
@@ -130,7 +130,7 @@ class IptvSyncApp
                 );
                 $totalEpisodes += $result['episodes'];
                 $totalErrors += $result['errors'];
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $totalErrors++;
                 echo "Error syncing episodes for provider {$provider['id']}: {$e->getMessage()}\n";
             }
@@ -168,7 +168,7 @@ class IptvSyncApp
                     (int)$provider['id'],
                     fn (): int => $this->groupBackfill->backfillProvider($provider, $skipVod)
                 );
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $totalErrors++;
                 echo "Error backfilling provider {$provider['id']}: {$e->getMessage()}\n";
             }
@@ -209,7 +209,7 @@ class IptvSyncApp
                 );
                 $totalMissing += $missing;
                 echo sprintf("Found %s missing streams\n", number_format($missing));
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $totalErrors++;
                 echo "Error checking provider {$provider['id']}: {$e->getMessage()}\n";
             }
@@ -248,7 +248,7 @@ class IptvSyncApp
                 echo "Fixing up streams for user {$uid}\n";
                 $count = $this->fixupEngine->fixupProvider(['u_id' => $uid, 'id' => $providerId]);
                 $totalFixed += $count;
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $totalErrors++;
                 echo "Error fixing user {$uid}: {$e->getMessage()}\n";
             }

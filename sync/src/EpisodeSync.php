@@ -115,7 +115,7 @@ class EpisodeSync
                         $info['episodes'],
                         $parser
                     );
-                } catch (\RuntimeException $error) {
+                } catch (\Throwable $error) {
                     $totals['errors']++;
                     echo "  Series {$seriesId}: {$error->getMessage()}\n";
                 }
@@ -159,7 +159,10 @@ class EpisodeSync
                 }
 
                 $info = is_array($ep['info'] ?? null) ? $ep['info'] : [];
-                $ext = (string)($ep['container_extension'] ?? '');
+                $ext = $ep['container_extension'] ?? '';
+                if (!is_string($ext)) {
+                    throw new \RuntimeException('Episode response contains an invalid container extension');
+                }
 
                 $record = [
                     'u_id' => $userId,
@@ -168,7 +171,7 @@ class EpisodeSync
                     'se_prov_ep_id' => $episodeId,
                     'se_season' => (int)($ep['season'] ?? $info['season'] ?? $seasonKey),
                     'se_episode_num' => (int)($ep['episode_num'] ?? 0),
-                    'se_title' => (string)($ep['title'] ?? $info['name'] ?? ''),
+                    'se_title' => $ep['title'] ?? $info['name'] ?? '',
                     'se_container_ext' => $ext,
                     'se_stream_uri' => $parser->buildEpisodeUri($episodeId, $ext),
                     'se_plot' => $info['plot'] ?? null,
@@ -177,15 +180,15 @@ class EpisodeSync
                     'se_bitrate' => (int)($info['bitrate'] ?? 0),
                     'se_rating' => (float)($info['rating'] ?? 0),
                     'se_release_date' => $info['releasedate'] ?? $info['release_date'] ?? null,
-                    'se_tmdb_id' => isset($info['tmdb_id']) ? (string)$info['tmdb_id'] : null,
+                    'se_tmdb_id' => $info['tmdb_id'] ?? null,
                     'se_cover' => $info['movie_image'] ?? null,
                     'se_cover_big' => $info['cover_big'] ?? null,
-                    'se_video' => isset($info['video']) ? json_encode($info['video']) : null,
-                    'se_audio' => isset($info['audio']) ? json_encode($info['audio']) : null,
-                    'se_custom_sid' => isset($ep['custom_sid']) ? (string)$ep['custom_sid'] : null,
-                    'se_direct_source' => isset($ep['direct_source']) ? (string)$ep['direct_source'] : null,
+                    'se_video' => isset($info['video']) ? json_encode($info['video'], JSON_THROW_ON_ERROR) : null,
+                    'se_audio' => isset($info['audio']) ? json_encode($info['audio'], JSON_THROW_ON_ERROR) : null,
+                    'se_custom_sid' => $ep['custom_sid'] ?? null,
+                    'se_direct_source' => $ep['direct_source'] ?? null,
                     'se_added' => (int)($ep['added'] ?? 0),
-                    'se_extras' => json_encode($ep)
+                    'se_extras' => json_encode($ep, JSON_THROW_ON_ERROR)
                 ];
 
                 KpDb::validateTextColumns($record, [
