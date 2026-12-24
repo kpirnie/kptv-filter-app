@@ -304,20 +304,20 @@ The app includes a lightweight proxy endpoint:
 
 It can rewrite HLS playlists (`.m3u8`) to proxy segment URLs, helping browser playback where CORS would otherwise block requests.
 
-**Security note:** the proxy can be abused if left wide open. Review `controllers/kptv-proxy.php` and consider restricting allowed domains.
+The proxy requires a signed-in account and checks each destination against that account's provider origins and any origins configured in `proxy.allowed_domains`. It also validates resolved addresses and redirect destinations.
 
 ---
 
-## Front-end assets (optional)
+## Front-end assets
 
-This repo includes a basic build pipeline (Tailwind + PostCSS). If you want to rebuild assets:
+Debug mode loads the JavaScript and CSS sources. When debug mode is off, the app uses the bundled assets. Rebuild the bundles after changing their sources before deploying with debug mode off. The build uses Clean-CSS and Terser.
 
 ```bash
 npm install
 npm run build
 ```
 
-See [`package.json`](https://github.com/kpirnie/kptv-filter-app/blob/main/package.json) for scripts.
+See [package.json](package.json) for the build and watch commands. Use `npm run build` after a change to `assets/js/video.js` or `assets/css/datatables.css`, which the current watch commands do not monitor.
 
 ---
 
