@@ -9,6 +9,7 @@ use Kptv\IptvSync\Database\WhereClause;
 use Kptv\IptvSync\Database\ComparisonOperator;
 use Kptv\IptvSync\Database\OrderByClause;
 use Kptv\IptvSync\Parsers\ProviderFactory;
+use Kptv\IptvSync\Parsers\XtremeCodesProvider;
 
 class MissingChecker
 {
@@ -28,14 +29,22 @@ class MissingChecker
 
         // Build a lookup for each provider stream name and URL pair
         $providerPairs = [];
+        $playbackUrls = [];
         $seriesIds = [];
+        $isXtream = $parser instanceof XtremeCodesProvider;
         foreach ($providerStreams as $stream) {
             $name = (string)($stream['s_orig_name'] ?? '');
             $uri = (string)($stream['s_stream_uri'] ?? '');
             if ($uri !== '') {
                 $providerPairs[$name][$uri] = true;
             }
-            $seriesId = (int)($stream['s_type_id'] ?? 0) === 10 ? (string)($stream['s_extras'] ?? '') : '';
+            $type = (int)($stream['s_type_id'] ?? 0);
+            if ($isXtream && $uri !== '' && in_array($type, [0, 4, 5], true)) {
+                // Live and 24/7 use the same upstream playback IDs.
+                $playbackUrls[$type === 5 ? 0 : $type][$uri] = true;
+            }
+
+            $seriesId = $type === 10 ? (string)($stream['s_extras'] ?? '') : '';
             if (ctype_digit($seriesId)) {
                 $seriesIds[$seriesId] = true;
             }
@@ -103,8 +112,10 @@ class MissingChecker
                     $uri = (string)($stream['s_stream_uri'] ?? '');
                     $name = (string)($stream['s_orig_name'] ?? '');
 
-                    $seriesId = (int)($stream['s_type_id'] ?? 0) === 10 ? (string)($stream['s_extras'] ?? '') : '';
-                    if (isset($providerPairs[$name][$uri]) || isset($seriesIds[$seriesId])) {
+                    $type = (int)($stream['s_type_id'] ?? 0);
+                    $seriesId = $type === 10 ? (string)($stream['s_extras'] ?? '') : '';
+                    if (isset($providerPairs[$name][$uri]) || isset($seriesIds[$seriesId])
+                        || isset($playbackUrls[$type === 5 ? 0 : $type][$uri])) {
                         if (isset($existing[$lastId])) {
                             $dropIds[] = $existing[$lastId];
                         }
