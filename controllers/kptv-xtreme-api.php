@@ -153,7 +153,7 @@ if (! class_exists('KPTV_Xtream_API')) {
             }
 
             // get the users record
-            $user = $this->query('SELECT id, u_name, u_email, u_created FROM kptv_users WHERE id = ? AND u_active = 1')
+            $user = $this->query('CALL GetActiveXtreamUser(?)')
                 ->bind([$this->userId])
                 ->single()
                 ->fetch();
