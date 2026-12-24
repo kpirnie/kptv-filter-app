@@ -34,6 +34,27 @@ $countRequest = static function (string $scope, int $limit, int $window, string 
     return $result;
 };
 
+$sendAuthFailure = static function (int $status, string $message, string $redirect = '/users/login'): void {
+    $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+    if (\KPT\Router::sanitizePath(is_string($path) ? $path : null) === '/proxy/stream') {
+        http_response_code($status);
+        header('Cache-Control: private, no-store');
+        header('Content-Type: text/plain; charset=UTF-8');
+        echo $message;
+        return;
+    }
+
+    if (\KPT\Http::isAjax() || isset($_SERVER['HTTP_X_KPT_DATATABLES_TOKEN'])) {
+        http_response_code($status);
+        header('Cache-Control: private, no-store');
+        header('Content-Type: application/json');
+        echo json_encode(['success' => false, 'message' => $message]);
+        return;
+    }
+
+    KPTV::message_with_redirect($redirect, 'danger', $message);
+};
+
 $middlewareDefinitions = [
 
     // Guest-only middleware (user must NOT be logged in)
@@ -46,24 +67,24 @@ $middlewareDefinitions = [
     },
 
     // Authentication required middleware
-    'auth_required' => function () {
+    'auth_required' => function () use ($sendAuthFailure) {
         if (! KPTV_User::is_user_logged_in()) {
-            KPTV::message_with_redirect('/users/login', 'danger', 'You must be logged in to access this page.');
+            $sendAuthFailure(401, 'You must be logged in to access this page.');
             return false;
         }
         return true;
     },
 
     // Admin-only middleware
-    'admin_required' => function () {
-        if (! KPTV_User::is_user_logged_in()) {
-            KPTV::message_with_redirect('/users/login', 'danger', 'You must be logged in to access this page.');
+    'admin_required' => function () use ($sendAuthFailure) {
+        $user = KPTV_User::get_current_user();
+        if (!$user) {
+            $sendAuthFailure(401, 'You must be logged in to access this page.');
             return false;
         }
 
-        $user = KPTV_User::get_current_user();
-        if ($user->role != 99) {
-            KPTV::message_with_redirect('/', 'danger', 'You do not have permission to access this page.');
+        if ((int)$user->role !== 99) {
+            $sendAuthFailure(403, 'You do not have permission to access this page.', '/');
             return false;
         }
 
