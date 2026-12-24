@@ -206,14 +206,15 @@ if (! class_exists('KPTV_User')) {
             }
 
             // hold our variables
-            $username = \KPT\Sanitize::username($_POST['frmUsername'] ?? '');
-            $password = $_POST['frmPassword'] ?? ''; // this is getting hashed, and is parameterize after that
+            $rawUsername = $_POST['frmUsername'] ?? '';
+            $username = is_string($rawUsername) ? \KPT\Sanitize::username($rawUsername) : '';
+            $password = $_POST['frmPassword'] ?? '';
 
             // make sure the username and password are both valid
             if (! \KPT\Validate::username($username)) {
                 $errors[] = 'The username you have typed in is not valid.';
             }
-            if (empty(trim($password))) {
+            if (!is_string($password) || trim($password) === '') {
                 $errors[] = 'Please enter your password.';
             }
 
@@ -239,11 +240,11 @@ if (! class_exists('KPTV_User')) {
                 );
 
                 // whoopsie...
-            } catch (Exception $e) {
-
-                // log the error and process it
-                \KPT\Logger::error('Login failed', ['message' => $e->getMessage()]);
-                $this->processErrors(["Login failed: " . $e->getMessage()]);
+            } catch (\DomainException) {
+                $this->processErrors(['Invalid username or password.']);
+            } catch (\Throwable $e) {
+                \KPT\Logger::error('Login failed', ['type' => get_class($e)]);
+                $this->processErrors(['Could not sign in. Please try again.']);
             }
         }
 
@@ -401,7 +402,7 @@ if (! class_exists('KPTV_User')) {
 
             // Validate the current password and keep the verified hash for the guarded update.
             $currentHash = null;
-            if (!is_string($currentPass) || !\KPT\Validate::passwordStrength($currentPass)) {
+            if (!is_string($currentPass) || $currentPass === '') {
                 $errors[] = 'The current password you typed is not valid.';
             } elseif (($currentHash = $this->verifiedCurrentPasswordHash((int)$user->id, $currentPass)) === null) {
                 $errors[] = 'Your current password does not match what we have in our system.';
@@ -464,17 +465,12 @@ if (! class_exists('KPTV_User')) {
          */
         public static function get_current_user(): object|bool
         {
-            if (!isset($_COOKIE[self::COOKIE_NAME])) return false;
-
             try {
-                $decrypted = KPTV::decrypt(base64_decode($_COOKIE[self::COOKIE_NAME]));
-                $parts = explode('|', $decrypted, 2);
-
-                if (count($parts) !== 2) return false;
-
-                [$userId, $sessionToken] = $parts;
-
-                if (!ctype_digit($userId) || !preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $sessionToken)) return false;
+                $session = self::readAuthenticationCookie();
+                if ($session === null) {
+                    return false;
+                }
+                [$userId, $sessionToken] = $session;
 
                 $db   = new self();
                 $user = $db->query('CALL GetActiveSessionUser(?, ?, ?)')
@@ -492,9 +488,34 @@ if (! class_exists('KPTV_User')) {
                     'firstName' => $user->u_fname ?? '',
                     'lastName'  => $user->u_lname ?? '',
                 ];
-            } catch (Exception $e) {
+            } catch (\Throwable $e) {
                 return false;
             }
+        }
+
+        /**
+         * Return the user ID and session token from a valid authentication cookie.
+         *
+         * @return array{string, string}|null
+         */
+        private static function readAuthenticationCookie(): ?array
+        {
+            $cookie = $_COOKIE[self::COOKIE_NAME] ?? null;
+            if (!is_string($cookie) || $cookie === '' || strlen($cookie) > 1024) {
+                return null;
+            }
+
+            $encoded = base64_decode($cookie, true);
+            if ($encoded === false) {
+                return null;
+            }
+
+            $parts = explode('|', KPTV::decrypt($encoded), 2);
+            if (count($parts) !== 2 || !ctype_digit($parts[0]) || !preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $parts[1])) {
+                return null;
+            }
+
+            return $parts;
         }
 
         /**
@@ -716,7 +737,7 @@ if (! class_exists('KPTV_User')) {
                 if ($user && !$user->is_locked) {
                     $this->incrementLoginAttempts((int)$user->id, $currentHash);
                 }
-                throw new Exception('Invalid username or password.');
+                throw new \DomainException('Invalid username or password.');
             }
 
             $passwordHash = password_needs_rehash($currentHash, self::HASH_ALGO, self::HASH_OPTIONS)
@@ -736,7 +757,7 @@ if (! class_exists('KPTV_User')) {
                 ->fetch();
 
             if ((int)($result->changed ?? 0) !== 1) {
-                throw new Exception('Invalid username or password.');
+                throw new \DomainException('Invalid username or password.');
             }
 
             // encrypt both user ID and session token together
@@ -862,19 +883,16 @@ if (! class_exists('KPTV_User')) {
          */
         private function destroyCookie(): void
         {
-            // invalidate server-side session token
-            if (isset($_COOKIE[self::COOKIE_NAME])) {
-                try {
-                    $decrypted = KPTV::decrypt(base64_decode($_COOKIE[self::COOKIE_NAME]));
-                    $parts     = explode('|', $decrypted, 2);
-                    if (count($parts) === 2 && ctype_digit($parts[0]) && preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $parts[1])) {
-                        $this->query('CALL RevokeUserSession(?, ?)')
-                            ->bind([$parts[0], $parts[1]])
-                            ->execute();
-                    }
-                } catch (Exception $e) {
-                    // cookie was malformed, nothing to invalidate
+            // invalidate the session represented by this browser's cookie
+            try {
+                $session = self::readAuthenticationCookie();
+                if ($session !== null) {
+                    $this->query('CALL RevokeUserSession(?, ?)')
+                        ->bind($session)
+                        ->execute();
                 }
+            } catch (\Throwable $error) {
+                \KPT\Logger::error('Could not revoke the browser session during logout.');
             }
 
             // expire the cookie client-side
@@ -1117,12 +1135,14 @@ if (! class_exists('KPTV_User')) {
             $secret = KPTV::get_setting('recaptcha')?->secretkey ?? '';
             if (empty($secret)) return false;
 
+            $payload = ['secret' => $secret, 'response' => $token];
+            $address = filter_var($_SERVER['REMOTE_ADDR'] ?? '', FILTER_VALIDATE_IP);
+            if ($address !== false) {
+                $payload['remoteip'] = $address;
+            }
+
             $rsp = \KPT\Curl::post('https://www.google.com/recaptcha/api/siteverify', [
-                'body' => http_build_query([
-                    'secret'   => $secret,
-                    'response' => $token,
-                    'remoteip' => \KPT\Http::getUserIp(),
-                ]),
+                'body' => http_build_query($payload),
                 'headers' => ['Content-Type' => 'application/x-www-form-urlencoded'],
             ]);
 
