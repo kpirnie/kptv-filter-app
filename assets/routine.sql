@@ -8,7 +8,7 @@ SET time_zone = "+00:00";
 
 DELIMITER $$
 DROP PROCEDURE IF EXISTS `ActivatePendingAccount`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ActivatePendingAccount` (IN `p_email` VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_activation_hash` CHAR(64) CHARACTER SET ascii, IN `p_legacy_token` CHAR(64) CHARACTER SET ascii)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `ActivatePendingAccount` (IN `p_email` VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_activation_hash` CHAR(64) CHARACTER SET ascii, IN `p_legacy_token` CHAR(64) CHARACTER SET ascii)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE `kptv_users`
     SET `u_active` = 1, `u_hash` = '', `activation_expires` = NULL, `u_updated` = CURRENT_TIMESTAMP
     WHERE `u_email` = `p_email` AND `u_active` = 0 AND `u_hash` <> ''
@@ -20,7 +20,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ActivatePending
 END$$
 
 DROP PROCEDURE IF EXISTS `BackfillSyncStreamGroup`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `BackfillSyncStreamGroup` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_group` VARCHAR(1024), IN `p_type` TINYINT, IN `p_name` VARCHAR(1024), IN `p_uri` VARCHAR(2048))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `BackfillSyncStreamGroup` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_group` VARCHAR(1024), IN `p_type` TINYINT, IN `p_name` VARCHAR(1024), IN `p_uri` VARCHAR(2048))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE kptv_streams
     SET s_tvg_group = p_group, s_updated = s_updated
     WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg
@@ -30,7 +30,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `BackfillSyncStr
 END$$
 
 DROP PROCEDURE IF EXISTS `ChangeActiveUserPassword`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ChangeActiveUserPassword` (IN `p_new_hash` CHAR(97), IN `p_user_id` BIGINT, IN `p_current_hash` CHAR(97))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `ChangeActiveUserPassword` (IN `p_new_hash` CHAR(97), IN `p_user_id` BIGINT, IN `p_current_hash` CHAR(97))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE kptv_users
     SET u_pass = p_new_hash, session_token = NULL, password_reset_hash = NULL,
         password_reset_expires = NULL, login_attempts = 0, locked_until = NULL,
@@ -40,7 +40,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ChangeActiveUse
 END$$
 
 DROP PROCEDURE IF EXISTS `CheckAccountRegistration`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `CheckAccountRegistration` (IN `p_username` VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_email` VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)  READS SQL DATA SQL SECURITY INVOKER SELECT
+CREATE PROCEDURE `CheckAccountRegistration` (IN `p_username` VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_email` VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)  READS SQL DATA SQL SECURITY INVOKER SELECT
     EXISTS(SELECT 1 FROM `kptv_users` WHERE `u_name` = `p_username`) AS `username_used`,
     EXISTS(SELECT 1 FROM `kptv_users` WHERE `u_email` = `p_email`) AS `email_used`,
     (SELECT `u_pass` FROM `kptv_users`
@@ -48,10 +48,10 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `CheckAccountReg
             AND `activation_expires` IS NOT NULL) AS `pending_password_hash`$$
 
 DROP PROCEDURE IF EXISTS `CleanupStreams`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `CleanupStreams` ()  MODIFIES SQL DATA SQL SECURITY INVOKER CALL `CleanupStreamsScoped`(NULL, NULL)$$
+CREATE PROCEDURE `CleanupStreams` ()  MODIFIES SQL DATA SQL SECURITY INVOKER CALL `CleanupStreamsScoped`(NULL, NULL)$$
 
 DROP PROCEDURE IF EXISTS `CleanupStreamsScoped`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `CleanupStreamsScoped` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `CleanupStreamsScoped` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     DECLARE `v_streams` BIGINT UNSIGNED DEFAULT 0;
     DECLARE `v_episodes` BIGINT UNSIGNED DEFAULT 0;
     DECLARE `v_missing` BIGINT UNSIGNED DEFAULT 0;
@@ -105,12 +105,12 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `CleanupStreamsS
 END$$
 
 DROP PROCEDURE IF EXISTS `ClearOwnedSyncStage`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ClearOwnedSyncStage` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_batch_type` TINYINT)  MODIFIES SQL DATA SQL SECURITY INVOKER DELETE FROM `kptv_stream_temp`
+CREATE PROCEDURE `ClearOwnedSyncStage` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_batch_type` TINYINT)  MODIFIES SQL DATA SQL SECURITY INVOKER DELETE FROM `kptv_stream_temp`
 WHERE `u_id` = `p_user_id` AND `p_id` = `p_provider_id`
     AND (`s_type_id` = `p_batch_type` OR (`p_batch_type` = 0 AND `s_type_id` = 5))$$
 
 DROP PROCEDURE IF EXISTS `ConsumePasswordReset`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ConsumePasswordReset` (IN `p_reset_hash` CHAR(64) CHARACTER SET ascii, IN `p_password_hash` VARCHAR(255) CHARACTER SET ascii)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `ConsumePasswordReset` (IN `p_reset_hash` CHAR(64) CHARACTER SET ascii, IN `p_password_hash` VARCHAR(255) CHARACTER SET ascii)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE `kptv_users`
     SET `u_pass` = `p_password_hash`,
         `password_reset_hash` = NULL,
@@ -127,10 +127,10 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ConsumePassword
 END$$
 
 DROP PROCEDURE IF EXISTS `CountAppUsers`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `CountAppUsers` ()  READS SQL DATA SQL SECURITY INVOKER SELECT COUNT(id) AS total FROM kptv_users$$
+CREATE PROCEDURE `CountAppUsers` ()  READS SQL DATA SQL SECURITY INVOKER SELECT COUNT(id) AS total FROM kptv_users$$
 
 DROP PROCEDURE IF EXISTS `CountRequestInRateWindow`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `CountRequestInRateWindow` (IN `p_scope` VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin, IN `p_client_hash` CHAR(64) CHARACTER SET ascii, IN `p_limit` INT UNSIGNED, IN `p_window_seconds` INT UNSIGNED)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `CountRequestInRateWindow` (IN `p_scope` VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin, IN `p_client_hash` CHAR(64) CHARACTER SET ascii, IN `p_limit` INT UNSIGNED, IN `p_window_seconds` INT UNSIGNED)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     DECLARE `v_now` BIGINT UNSIGNED;
     DECLARE `v_window_end` BIGINT UNSIGNED;
     DECLARE `v_count` INT UNSIGNED;
@@ -173,7 +173,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `CountRequestInR
 END$$
 
 DROP PROCEDURE IF EXISTS `CreatePendingAccount`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `CreatePendingAccount` (IN `p_username` VARCHAR(128) CHARACTER SET utf8mb4, IN `p_password_hash` VARCHAR(255) CHARACTER SET ascii, IN `p_activation_hash` CHAR(64) CHARACTER SET ascii, IN `p_email` VARCHAR(512) CHARACTER SET utf8mb4, IN `p_last_name` VARCHAR(128) CHARACTER SET utf8mb4, IN `p_first_name` VARCHAR(128) CHARACTER SET utf8mb4)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `CreatePendingAccount` (IN `p_username` VARCHAR(128) CHARACTER SET utf8mb4, IN `p_password_hash` VARCHAR(255) CHARACTER SET ascii, IN `p_activation_hash` CHAR(64) CHARACTER SET ascii, IN `p_email` VARCHAR(512) CHARACTER SET utf8mb4, IN `p_last_name` VARCHAR(128) CHARACTER SET utf8mb4, IN `p_first_name` VARCHAR(128) CHARACTER SET utf8mb4)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     INSERT INTO `kptv_users` (`u_name`, `u_pass`, `u_hash`, `u_email`, `u_lname`, `u_fname`, `activation_expires`)
     VALUES (`p_username`, `p_password_hash`, `p_activation_hash`, `p_email`, `p_last_name`, `p_first_name`,
         DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 24 HOUR));
@@ -182,7 +182,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `CreatePendingAc
 END$$
 
 DROP PROCEDURE IF EXISTS `DeleteAllMissing`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `DeleteAllMissing` ()   BEGIN
+CREATE PROCEDURE `DeleteAllMissing` ()   BEGIN
     
     DELETE FROM `kptv_streams`
     WHERE `id` IN (
@@ -194,7 +194,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `DeleteAllMissin
 END$$
 
 DROP PROCEDURE IF EXISTS `DeleteManagedUser`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `DeleteManagedUser` (IN `p_user_id` BIGINT, IN `p_current_user_id` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `DeleteManagedUser` (IN `p_user_id` BIGINT, IN `p_current_user_id` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
         ROLLBACK;
@@ -217,30 +217,30 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `DeleteManagedUs
 END$$
 
 DROP PROCEDURE IF EXISTS `DeleteSyncEpisodes`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `DeleteSyncEpisodes` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_series_row_id` BIGINT, IN `p_ids` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER DELETE FROM kptv_stream_episodes
+CREATE PROCEDURE `DeleteSyncEpisodes` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_series_row_id` BIGINT, IN `p_ids` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER DELETE FROM kptv_stream_episodes
 WHERE u_id = p_user_id AND p_id = p_provider_id AND s_id = p_series_row_id AND id IN (SELECT row_id FROM JSON_TABLE(p_ids, '$[*]' COLUMNS (row_id BIGINT UNSIGNED PATH '$')) AS requested)$$
 
 DROP PROCEDURE IF EXISTS `DeleteSyncMissingRows`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `DeleteSyncMissingRows` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_ids` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER DELETE FROM kptv_stream_missing
+CREATE PROCEDURE `DeleteSyncMissingRows` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_ids` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER DELETE FROM kptv_stream_missing
 WHERE u_id = p_user_id AND p_id = p_provider_id AND other_id = 0 AND id IN (SELECT row_id FROM JSON_TABLE(p_ids, '$[*]' COLUMNS (row_id BIGINT PATH '$')) AS requested)$$
 
 DROP PROCEDURE IF EXISTS `FindActiveUserByExportToken`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `FindActiveUserByExportToken` (IN `p_token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`
+CREATE PROCEDURE `FindActiveUserByExportToken` (IN `p_token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`
 FROM `kptv_users`
 WHERE `export_token` = `p_token`
     AND `p_token` <> ''
     AND `u_active` = 1$$
 
 DROP PROCEDURE IF EXISTS `GetActiveLoginCredential`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetActiveLoginCredential` (IN `p_username` VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`, `u_pass`, `locked_until` > CURRENT_TIMESTAMP AS `is_locked`
+CREATE PROCEDURE `GetActiveLoginCredential` (IN `p_username` VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`, `u_pass`, `locked_until` > CURRENT_TIMESTAMP AS `is_locked`
 FROM `kptv_users`
 WHERE `u_name` = `p_username` AND `u_active` = 1$$
 
 DROP PROCEDURE IF EXISTS `GetActivePasswordHash`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetActivePasswordHash` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT u_pass FROM kptv_users WHERE id = p_user_id AND u_active = 1$$
+CREATE PROCEDURE `GetActivePasswordHash` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT u_pass FROM kptv_users WHERE id = p_user_id AND u_active = 1$$
 
 DROP PROCEDURE IF EXISTS `GetActiveSessionUser`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetActiveSessionUser` (IN `p_user_id` BIGINT, IN `p_token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin, IN `p_max_age_seconds` INT UNSIGNED)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`, `u_name`, `u_email`, `u_role`, `u_fname`, `u_lname`
+CREATE PROCEDURE `GetActiveSessionUser` (IN `p_user_id` BIGINT, IN `p_token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin, IN `p_max_age_seconds` INT UNSIGNED)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`, `u_name`, `u_email`, `u_role`, `u_fname`, `u_lname`
 FROM `kptv_users`
 WHERE `id` = `p_user_id`
     AND `u_active` = 1
@@ -249,12 +249,12 @@ WHERE `id` = `p_user_id`
     AND `last_login` >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL `p_max_age_seconds` SECOND)$$
 
 DROP PROCEDURE IF EXISTS `GetActiveXtreamUser`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetActiveXtreamUser` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`, `u_name`, `u_email`, `u_created`
+CREATE PROCEDURE `GetActiveXtreamUser` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`, `u_name`, `u_email`, `u_created`
 FROM `kptv_users`
 WHERE `id` = `p_user_id` AND `u_active` = 1$$
 
 DROP PROCEDURE IF EXISTS `GetOrIssueExportToken`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetOrIssueExportToken` (IN `p_user_id` BIGINT, IN `p_token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin, IN `p_replace` BOOLEAN)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `GetOrIssueExportToken` (IN `p_user_id` BIGINT, IN `p_token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin, IN `p_replace` BOOLEAN)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE `kptv_users`
     SET `export_token` = `p_token`
     WHERE `id` = `p_user_id`
@@ -268,12 +268,12 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetOrIssueExpor
 END$$
 
 DROP PROCEDURE IF EXISTS `GetOwnedProviderId`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetOwnedProviderId` (IN `p_provider_id` BIGINT, IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`
+CREATE PROCEDURE `GetOwnedProviderId` (IN `p_provider_id` BIGINT, IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`
 FROM `kptv_stream_providers`
 WHERE `id` = `p_provider_id` AND `u_id` = `p_user_id`$$
 
 DROP PROCEDURE IF EXISTS `GetOwnedProviderStreamCounts`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetOwnedProviderStreamCounts` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT p.`sp_name` AS `provider_name`,
+CREATE PROCEDURE `GetOwnedProviderStreamCounts` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT p.`sp_name` AS `provider_name`,
     COUNT(s.`id`) AS `total_streams`,
     COUNT(CASE WHEN s.`s_active` = 1 AND s.`s_type_id` = 0 THEN 1 END) AS `active_live`,
     COUNT(CASE WHEN s.`s_active` = 1 AND s.`s_type_id` = 5 THEN 1 END) AS `active_247`,
@@ -286,7 +286,7 @@ GROUP BY p.`id`, p.`sp_name`, p.`sp_priority`
 ORDER BY p.`sp_priority`, p.`sp_name`, p.`id`$$
 
 DROP PROCEDURE IF EXISTS `GetOwnedStreamCounts`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetOwnedStreamCounts` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT COUNT(*) AS `total_streams`,
+CREATE PROCEDURE `GetOwnedStreamCounts` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT COUNT(*) AS `total_streams`,
     COUNT(CASE WHEN `s_active` = 1 AND `s_type_id` = 0 THEN 1 END) AS `active_live`,
     COUNT(CASE WHEN `s_active` = 1 AND `s_type_id` = 5 THEN 1 END) AS `active_247`,
     COUNT(CASE WHEN `s_active` = 1 AND `s_type_id` = 10 THEN 1 END) AS `active_series`,
@@ -295,25 +295,25 @@ FROM `kptv_streams`
 WHERE `u_id` = `p_user_id`$$
 
 DROP PROCEDURE IF EXISTS `GetPasswordResetUser`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetPasswordResetUser` (IN `p_reset_hash` CHAR(64) CHARACTER SET ascii)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`
+CREATE PROCEDURE `GetPasswordResetUser` (IN `p_reset_hash` CHAR(64) CHARACTER SET ascii)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`
 FROM `kptv_users`
 WHERE `password_reset_hash` = UNHEX(`p_reset_hash`)
     AND `password_reset_expires` > CURRENT_TIMESTAMP
     AND `u_active` = 1$$
 
 DROP PROCEDURE IF EXISTS `GetSyncSeriesParent`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetSyncSeriesParent` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_series_id` VARCHAR(2048))  READS SQL DATA SQL SECURITY INVOKER SELECT s_series_modified FROM kptv_streams
+CREATE PROCEDURE `GetSyncSeriesParent` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_series_id` VARCHAR(2048))  READS SQL DATA SQL SECURITY INVOKER SELECT s_series_modified FROM kptv_streams
 WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg AND s_type_id = 10 AND s_active = 1 AND s_extras = p_series_id$$
 
 DROP PROCEDURE IF EXISTS `GetXtreamEpisodeUri`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetXtreamEpisodeUri` (IN `p_episode_id` DECIMAL(20,0), IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_series_type` TINYINT)  READS SQL DATA SQL SECURITY INVOKER SELECT a.se_stream_uri
+CREATE PROCEDURE `GetXtreamEpisodeUri` (IN `p_episode_id` DECIMAL(20,0), IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_series_type` TINYINT)  READS SQL DATA SQL SECURITY INVOKER SELECT a.se_stream_uri
 FROM kptv_stream_episodes a
 INNER JOIN kptv_streams b ON b.id = a.s_id AND b.u_id = a.u_id AND b.p_id = a.p_id
 WHERE a.id = p_episode_id AND a.u_id = p_user_id AND b.s_active = 1 AND b.s_type_id = p_series_type
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)$$
 
 DROP PROCEDURE IF EXISTS `GetXtreamSeriesInfo`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetXtreamSeriesInfo` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_stream_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT
+CREATE PROCEDURE `GetXtreamSeriesInfo` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_stream_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT
 a.id as stream_id,
 a.p_id,
 a.s_name as name,
@@ -324,14 +324,14 @@ WHERE a.id = p_stream_id AND a.u_id = p_user_id AND a.s_active = 1 AND a.s_type_
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)$$
 
 DROP PROCEDURE IF EXISTS `GetXtreamStreamUri`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetXtreamStreamUri` (IN `p_stream_id` DECIMAL(20,0), IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_types` JSON)  READS SQL DATA SQL SECURITY INVOKER SELECT s_stream_uri
+CREATE PROCEDURE `GetXtreamStreamUri` (IN `p_stream_id` DECIMAL(20,0), IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_types` JSON)  READS SQL DATA SQL SECURITY INVOKER SELECT s_stream_uri
 FROM kptv_streams
 WHERE id = p_stream_id AND u_id = p_user_id AND s_active = 1
     AND (p_provider_id IS NULL OR p_id = p_provider_id)
     AND s_type_id IN (SELECT stream_type FROM JSON_TABLE(p_types, '$[*]' COLUMNS (stream_type TINYINT PATH '$')) AS types)$$
 
 DROP PROCEDURE IF EXISTS `GetXtreamVodInfo`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `GetXtreamVodInfo` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_stream_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT
+CREATE PROCEDURE `GetXtreamVodInfo` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_stream_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT
 a.id as stream_id,
 a.s_name as name,
 a.s_stream_uri as stream_url,
@@ -343,7 +343,7 @@ WHERE a.id = p_stream_id AND a.u_id = p_user_id AND a.s_active = 1 AND a.s_type_
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)$$
 
 DROP PROCEDURE IF EXISTS `InsertSyncEpisodes`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `InsertSyncEpisodes` (IN `p_rows` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER INSERT INTO kptv_stream_episodes (u_id, p_id, s_id, se_prov_ep_id, se_season, se_episode_num, se_title, se_container_ext, se_stream_uri, se_plot, se_duration, se_duration_secs, se_bitrate, se_rating, se_release_date, se_tmdb_id, se_cover, se_cover_big, se_video, se_audio, se_custom_sid, se_direct_source, se_added, se_extras)
+CREATE PROCEDURE `InsertSyncEpisodes` (IN `p_rows` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER INSERT INTO kptv_stream_episodes (u_id, p_id, s_id, se_prov_ep_id, se_season, se_episode_num, se_title, se_container_ext, se_stream_uri, se_plot, se_duration, se_duration_secs, se_bitrate, se_rating, se_release_date, se_tmdb_id, se_cover, se_cover_big, se_video, se_audio, se_custom_sid, se_direct_source, se_added, se_extras)
 SELECT u_id, p_id, s_id, se_prov_ep_id, se_season, se_episode_num, se_title, se_container_ext, se_stream_uri, se_plot, se_duration, se_duration_secs, se_bitrate, se_rating, se_release_date, se_tmdb_id, se_cover, se_cover_big, se_video, se_audio, se_custom_sid, se_direct_source, se_added, se_extras
 FROM JSON_TABLE(p_rows, '$[*]' COLUMNS (
         u_id bigint(20) PATH '$.u_id',
@@ -373,7 +373,7 @@ FROM JSON_TABLE(p_rows, '$[*]' COLUMNS (
 )) AS payload$$
 
 DROP PROCEDURE IF EXISTS `InsertSyncMissingRows`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `InsertSyncMissingRows` (IN `p_rows` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER INSERT INTO kptv_stream_missing (u_id, p_id, stream_id, other_id, created_at)
+CREATE PROCEDURE `InsertSyncMissingRows` (IN `p_rows` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER INSERT INTO kptv_stream_missing (u_id, p_id, stream_id, other_id, created_at)
 SELECT u_id, p_id, stream_id, other_id, created_at
 FROM JSON_TABLE(p_rows, '$[*]' COLUMNS (
         u_id bigint(20) PATH '$.u_id',
@@ -384,7 +384,7 @@ FROM JSON_TABLE(p_rows, '$[*]' COLUMNS (
 )) AS payload$$
 
 DROP PROCEDURE IF EXISTS `InsertSyncStageRows`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `InsertSyncStageRows` (IN `p_rows` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER INSERT INTO kptv_stream_temp (u_id, p_id, s_type_id, s_orig_name, s_stream_uri, s_tvg_id, s_tvg_logo, s_extras, s_group)
+CREATE PROCEDURE `InsertSyncStageRows` (IN `p_rows` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER INSERT INTO kptv_stream_temp (u_id, p_id, s_type_id, s_orig_name, s_stream_uri, s_tvg_id, s_tvg_logo, s_extras, s_group)
 SELECT u_id, p_id, s_type_id, s_orig_name, s_stream_uri, s_tvg_id, s_tvg_logo, s_extras, s_group
 FROM JSON_TABLE(p_rows, '$[*]' COLUMNS (
         u_id bigint(20) PATH '$.u_id',
@@ -399,7 +399,7 @@ FROM JSON_TABLE(p_rows, '$[*]' COLUMNS (
 )) AS payload$$
 
 DROP PROCEDURE IF EXISTS `InsertSyncStreams`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `InsertSyncStreams` (IN `p_rows` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER INSERT INTO kptv_streams (u_id, p_id, s_type_id, s_active, s_channel, s_name, s_orig_name, s_stream_uri, s_tvg_id, s_tvg_logo, s_tvg_group, s_extras)
+CREATE PROCEDURE `InsertSyncStreams` (IN `p_rows` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER INSERT INTO kptv_streams (u_id, p_id, s_type_id, s_active, s_channel, s_name, s_orig_name, s_stream_uri, s_tvg_id, s_tvg_logo, s_tvg_group, s_extras)
 SELECT u_id, p_id, s_type_id, s_active, s_channel, s_name, s_orig_name, s_stream_uri, s_tvg_id, s_tvg_logo, s_tvg_group, s_extras
 FROM JSON_TABLE(p_rows, '$[*]' COLUMNS (
         u_id bigint(20) PATH '$.u_id',
@@ -417,7 +417,7 @@ FROM JSON_TABLE(p_rows, '$[*]' COLUMNS (
 )) AS payload$$
 
 DROP PROCEDURE IF EXISTS `IssuePasswordReset`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `IssuePasswordReset` (IN `p_username` VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_email` VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_reset_hash` CHAR(64) CHARACTER SET ascii)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `IssuePasswordReset` (IN `p_username` VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_email` VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_reset_hash` CHAR(64) CHARACTER SET ascii)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE `kptv_users`
     SET `password_reset_hash` = UNHEX(`p_reset_hash`),
         `password_reset_expires` = DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 30 MINUTE)
@@ -429,7 +429,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `IssuePasswordRe
 END$$
 
 DROP PROCEDURE IF EXISTS `IssueUserSession`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `IssueUserSession` (IN `p_user_id` BIGINT, IN `p_current_hash` VARBINARY(255), IN `p_password_hash` VARCHAR(255) CHARACTER SET ascii, IN `p_session_token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `IssueUserSession` (IN `p_user_id` BIGINT, IN `p_current_hash` VARBINARY(255), IN `p_password_hash` VARCHAR(255) CHARACTER SET ascii, IN `p_session_token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE `kptv_users`
     SET `u_pass` = `p_password_hash`,
         `session_token` = `p_session_token`,
@@ -445,27 +445,27 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `IssueUserSessio
 END$$
 
 DROP PROCEDURE IF EXISTS `ListActiveUserFilters`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListActiveUserFilters` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`, `sf_type_id`, `sf_filter`
+CREATE PROCEDURE `ListActiveUserFilters` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`, `sf_type_id`, `sf_filter`
 FROM `kptv_stream_filters`
 WHERE `u_id` = `p_user_id` AND `sf_active` = 1
 ORDER BY `sf_type_id`, `id`$$
 
 DROP PROCEDURE IF EXISTS `ListAppUsersPage`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListAppUsersPage` (IN `p_limit` BIGINT, IN `p_offset` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT * FROM kptv_users ORDER BY u_created DESC LIMIT p_limit OFFSET p_offset$$
+CREATE PROCEDURE `ListAppUsersPage` (IN `p_limit` BIGINT, IN `p_offset` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT * FROM kptv_users ORDER BY u_created DESC LIMIT p_limit OFFSET p_offset$$
 
 DROP PROCEDURE IF EXISTS `ListOwnedProviderNames`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListOwnedProviderNames` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`, `sp_name`
+CREATE PROCEDURE `ListOwnedProviderNames` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`, `sp_name`
 FROM `kptv_stream_providers`
 WHERE `u_id` = `p_user_id`
 ORDER BY `id`$$
 
 DROP PROCEDURE IF EXISTS `ListOwnedProviderOrigins`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListOwnedProviderOrigins` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `sp_domain`
+CREATE PROCEDURE `ListOwnedProviderOrigins` (IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `sp_domain`
 FROM `kptv_stream_providers`
 WHERE `u_id` = `p_user_id`$$
 
 DROP PROCEDURE IF EXISTS `ListOwnedStreamGroups`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListOwnedStreamGroups` (IN `p_user_id` BIGINT, IN `p_type_id` TINYINT, IN `p_other` BOOLEAN)  READS SQL DATA SQL SECURITY INVOKER SELECT DISTINCT `s_tvg_group`
+CREATE PROCEDURE `ListOwnedStreamGroups` (IN `p_user_id` BIGINT, IN `p_type_id` TINYINT, IN `p_other` BOOLEAN)  READS SQL DATA SQL SECURITY INVOKER SELECT DISTINCT `s_tvg_group`
 FROM `kptv_streams`
 WHERE `u_id` = `p_user_id`
     AND ((`p_other` = 1 AND `s_other` = 1)
@@ -473,21 +473,21 @@ WHERE `u_id` = `p_user_id`
 ORDER BY `s_tvg_group`$$
 
 DROP PROCEDURE IF EXISTS `ListOwnedSyncStage`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListOwnedSyncStage` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_batch_type` TINYINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `u_id`, `p_id`, `s_type_id`, `s_orig_name`, `s_stream_uri`, `s_tvg_id`, `s_tvg_logo`, `s_extras`, `s_group`
+CREATE PROCEDURE `ListOwnedSyncStage` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_batch_type` TINYINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `u_id`, `p_id`, `s_type_id`, `s_orig_name`, `s_stream_uri`, `s_tvg_id`, `s_tvg_logo`, `s_extras`, `s_group`
 FROM `kptv_stream_temp`
 WHERE `u_id` = `p_user_id` AND `p_id` = `p_provider_id`
     AND (`s_type_id` = `p_batch_type` OR (`p_batch_type` = 0 AND `s_type_id` = 5))
 ORDER BY `id`$$
 
 DROP PROCEDURE IF EXISTS `ListOwnedSyncStreamCandidates`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListOwnedSyncStreamCandidates` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_batch_type` TINYINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`, `s_type_id`, `s_other`, `s_orig_name`, `s_stream_uri`, `s_updated`
+CREATE PROCEDURE `ListOwnedSyncStreamCandidates` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_batch_type` TINYINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`, `s_type_id`, `s_other`, `s_orig_name`, `s_stream_uri`, `s_updated`
 FROM `kptv_streams`
 WHERE `u_id` = `p_user_id` AND `p_id` = `p_provider_id`
     AND (`s_type_id` = `p_batch_type` OR (`p_batch_type` = 0 AND `s_type_id` = 5))
 ORDER BY `id`$$
 
 DROP PROCEDURE IF EXISTS `ListPlaylistEpisodes`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListPlaylistEpisodes` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT
+CREATE PROCEDURE `ListPlaylistEpisodes` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT
 '0' As TvgChNo,
 CONCAT(b.`s_name`, ' - S', LPAD(a.`se_season`, 2, '0'), 'E', LPAD(a.`se_episode_num`, 2, '0'),
 CASE WHEN a.`se_title` <> '' THEN CONCAT(' - ', a.`se_title`) ELSE '' END) As TvgName,
@@ -505,7 +505,7 @@ WHERE a.u_id = p_user_id AND (p_provider_id IS NULL OR a.p_id = p_provider_id) A
 ORDER BY TvgType, b.`s_name`, a.`se_season`, a.`se_episode_num` ASC, a.`id` ASC$$
 
 DROP PROCEDURE IF EXISTS `ListPlaylistStreams`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListPlaylistStreams` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_types` JSON)  READS SQL DATA SQL SECURITY INVOKER SELECT
+CREATE PROCEDURE `ListPlaylistStreams` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_types` JSON)  READS SQL DATA SQL SECURITY INVOKER SELECT
 a.`s_channel` As TvgChNo,
 a.`s_name` As TvgName,
 a.`s_stream_uri` As Stream,
@@ -523,49 +523,49 @@ WHERE a.u_id = p_user_id AND (p_provider_id IS NULL OR a.p_id = p_provider_id)
 ORDER BY TvgType, a.`s_name` ASC, a.`id` ASC$$
 
 DROP PROCEDURE IF EXISTS `ListSyncEpisodes`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListSyncEpisodes` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_series_row_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT id, se_prov_ep_id FROM kptv_stream_episodes
+CREATE PROCEDURE `ListSyncEpisodes` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_series_row_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT id, se_prov_ep_id FROM kptv_stream_episodes
 WHERE u_id = p_user_id AND p_id = p_provider_id AND s_id = p_series_row_id$$
 
 DROP PROCEDURE IF EXISTS `ListSyncGroupCandidates`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListSyncGroupCandidates` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_skip_vod` BOOLEAN, IN `p_after` BIGINT, IN `p_limit` INT)  READS SQL DATA SQL SECURITY INVOKER SELECT id, s_type_id, s_orig_name, s_stream_uri, s_tvg_group FROM kptv_streams
+CREATE PROCEDURE `ListSyncGroupCandidates` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_skip_vod` BOOLEAN, IN `p_after` BIGINT, IN `p_limit` INT)  READS SQL DATA SQL SECURITY INVOKER SELECT id, s_type_id, s_orig_name, s_stream_uri, s_tvg_group FROM kptv_streams
 WHERE u_id = p_user_id AND p_id = p_provider_id AND id > p_after AND (NOT p_skip_vod OR s_type_id <> 4)
 ORDER BY id LIMIT p_limit$$
 
 DROP PROCEDURE IF EXISTS `ListSyncMissingCandidates`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListSyncMissingCandidates` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_check_all` BOOLEAN, IN `p_after` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT id, s_stream_uri, s_orig_name FROM kptv_streams
+CREATE PROCEDURE `ListSyncMissingCandidates` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_check_all` BOOLEAN, IN `p_after` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT id, s_stream_uri, s_orig_name FROM kptv_streams
 WHERE u_id = p_user_id AND p_id = p_provider_id AND id > p_after AND (p_check_all OR s_active = 1)
 ORDER BY id LIMIT 2000$$
 
 DROP PROCEDURE IF EXISTS `ListSyncMissingRows`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListSyncMissingRows` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_ids` JSON)  READS SQL DATA SQL SECURITY INVOKER SELECT id, stream_id FROM kptv_stream_missing
+CREATE PROCEDURE `ListSyncMissingRows` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_ids` JSON)  READS SQL DATA SQL SECURITY INVOKER SELECT id, stream_id FROM kptv_stream_missing
 WHERE u_id = p_user_id AND p_id = p_provider_id AND other_id = 0 AND stream_id IN (SELECT row_id FROM JSON_TABLE(p_ids, '$[*]' COLUMNS (row_id BIGINT PATH '$')) AS requested)
 ORDER BY id$$
 
 DROP PROCEDURE IF EXISTS `ListSyncOtherTypeStreams`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListSyncOtherTypeStreams` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_batch_type` TINYINT, IN `p_after` BIGINT, IN `p_limit` INT)  READS SQL DATA SQL SECURITY INVOKER SELECT id, s_type_id, s_other, s_orig_name, s_stream_uri, s_updated FROM kptv_streams
+CREATE PROCEDURE `ListSyncOtherTypeStreams` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_batch_type` TINYINT, IN `p_after` BIGINT, IN `p_limit` INT)  READS SQL DATA SQL SECURITY INVOKER SELECT id, s_type_id, s_other, s_orig_name, s_stream_uri, s_updated FROM kptv_streams
 WHERE u_id = p_user_id AND p_id = p_provider_id AND id > p_after AND s_type_id <> p_batch_type
     AND (p_batch_type <> 0 OR s_type_id <> 5)
 ORDER BY id LIMIT p_limit$$
 
 DROP PROCEDURE IF EXISTS `ListSyncProviders`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListSyncProviders` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT *
+CREATE PROCEDURE `ListSyncProviders` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT *
 FROM `kptv_stream_providers`
 WHERE (`p_user_id` IS NULL OR `u_id` = `p_user_id`)
     AND (`p_provider_id` IS NULL OR `id` = `p_provider_id`)
 ORDER BY `id`$$
 
 DROP PROCEDURE IF EXISTS `ListSyncSeriesParents`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListSyncSeriesParents` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT id, s_extras, s_series_modified FROM kptv_streams
+CREATE PROCEDURE `ListSyncSeriesParents` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT id, s_extras, s_series_modified FROM kptv_streams
 WHERE u_id = p_user_id AND p_id = p_provider_id AND s_type_id = 10 AND s_active = 1$$
 
 DROP PROCEDURE IF EXISTS `ListXtreamCategories`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListXtreamCategories` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_types` JSON)  READS SQL DATA SQL SECURITY INVOKER SELECT DISTINCT s_tvg_group AS category_name
+CREATE PROCEDURE `ListXtreamCategories` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_types` JSON)  READS SQL DATA SQL SECURITY INVOKER SELECT DISTINCT s_tvg_group AS category_name
 FROM kptv_streams
 WHERE u_id = p_user_id AND s_active = 1 AND (p_provider_id IS NULL OR p_id = p_provider_id)
     AND s_type_id IN (SELECT stream_type FROM JSON_TABLE(p_types, '$[*]' COLUMNS (stream_type TINYINT PATH '$')) AS types)$$
 
 DROP PROCEDURE IF EXISTS `ListXtreamLiveStreams`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListXtreamLiveStreams` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_category` VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)  READS SQL DATA SQL SECURITY INVOKER SELECT
+CREATE PROCEDURE `ListXtreamLiveStreams` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_category` VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)  READS SQL DATA SQL SECURITY INVOKER SELECT
 a.id as stream_id,
 a.s_channel as num,
 a.s_name as name,
@@ -583,7 +583,7 @@ WHERE a.u_id = p_user_id AND a.s_active = 1 AND a.s_type_id IN (0, 5)
 ORDER BY b.sp_priority, a.s_name ASC$$
 
 DROP PROCEDURE IF EXISTS `ListXtreamSeries`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListXtreamSeries` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_category` VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)  READS SQL DATA SQL SECURITY INVOKER SELECT
+CREATE PROCEDURE `ListXtreamSeries` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_category` VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)  READS SQL DATA SQL SECURITY INVOKER SELECT
 a.id as series_id,
 a.s_channel as num,
 a.s_name as name,
@@ -600,7 +600,7 @@ WHERE a.u_id = p_user_id AND a.s_active = 1 AND a.s_type_id = 10
 ORDER BY b.sp_priority, a.s_name ASC$$
 
 DROP PROCEDURE IF EXISTS `ListXtreamSeriesEpisodes`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListXtreamSeriesEpisodes` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_series_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT
+CREATE PROCEDURE `ListXtreamSeriesEpisodes` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_series_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT
 id,
 se_season,
 se_episode_num,
@@ -624,7 +624,7 @@ WHERE s_id = p_series_id AND u_id = p_user_id AND p_id = p_provider_id
 ORDER BY se_season ASC, se_episode_num ASC$$
 
 DROP PROCEDURE IF EXISTS `ListXtreamVodStreams`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListXtreamVodStreams` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_category` VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)  READS SQL DATA SQL SECURITY INVOKER SELECT
+CREATE PROCEDURE `ListXtreamVodStreams` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_category` VARCHAR(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci)  READS SQL DATA SQL SECURITY INVOKER SELECT
 a.id as stream_id,
 a.s_channel as num,
 a.s_name as name,
@@ -641,7 +641,7 @@ WHERE a.u_id = p_user_id AND a.s_active = 1 AND a.s_type_id = 4
 ORDER BY b.sp_priority, a.s_name ASC$$
 
 DROP PROCEDURE IF EXISTS `ListXtreamXmltvChannels`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ListXtreamXmltvChannels` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT s.s_tvg_id, s.s_name, s.s_tvg_logo
+CREATE PROCEDURE `ListXtreamXmltvChannels` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT s.s_tvg_id, s.s_name, s.s_tvg_logo
 FROM kptv_streams s
 INNER JOIN (
     SELECT MIN(id) AS id FROM kptv_streams
@@ -651,13 +651,13 @@ INNER JOIN (
 ) channels ON s.id = channels.id$$
 
 DROP PROCEDURE IF EXISTS `LockOwnedSyncProvider`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `LockOwnedSyncProvider` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`
+CREATE PROCEDURE `LockOwnedSyncProvider` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`
 FROM `kptv_stream_providers`
 WHERE `u_id` = `p_user_id` AND `id` = `p_provider_id`
 FOR UPDATE$$
 
 DROP PROCEDURE IF EXISTS `MoveOwnedStreams`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `MoveOwnedStreams` (IN `p_user_id` BIGINT, IN `p_stream_ids` JSON, IN `p_target_type` TINYINT, IN `p_source_type` TINYINT, IN `p_source_active` BOOLEAN)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `MoveOwnedStreams` (IN `p_user_id` BIGINT, IN `p_stream_ids` JSON, IN `p_target_type` TINYINT, IN `p_source_type` TINYINT, IN `p_source_active` BOOLEAN)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     IF `p_stream_ids` IS NULL OR JSON_TYPE(`p_stream_ids`) <> 'ARRAY'
         OR JSON_LENGTH(`p_stream_ids`) NOT BETWEEN 1 AND 1000
         OR `p_target_type` IS NULL OR `p_target_type` NOT IN (0, 4, 5, 10, 99) THEN
@@ -678,7 +678,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `MoveOwnedStream
 END$$
 
 DROP PROCEDURE IF EXISTS `ReclassifySyncContinuousStream`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ReclassifySyncContinuousStream` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `ReclassifySyncContinuousStream` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE kptv_streams
     SET s_type_id = 5, s_updated = s_updated
     WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg AND s_type_id = 0 AND s_other = 0 AND s_updated IS NULL;
@@ -686,7 +686,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ReclassifySyncC
 END$$
 
 DROP PROCEDURE IF EXISTS `RecordFailedLogin`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `RecordFailedLogin` (IN `p_user_id` BIGINT, IN `p_current_hash` VARBINARY(255), IN `p_attempt_limit` INT UNSIGNED, IN `p_lock_seconds` INT UNSIGNED)  MODIFIES SQL DATA SQL SECURITY INVOKER UPDATE `kptv_users`
+CREATE PROCEDURE `RecordFailedLogin` (IN `p_user_id` BIGINT, IN `p_current_hash` VARBINARY(255), IN `p_attempt_limit` INT UNSIGNED, IN `p_lock_seconds` INT UNSIGNED)  MODIFIES SQL DATA SQL SECURITY INVOKER UPDATE `kptv_users`
 SET `locked_until` = CASE
         WHEN `login_attempts` + 1 >= `p_attempt_limit`
             THEN DATE_ADD(CURRENT_TIMESTAMP, INTERVAL `p_lock_seconds` SECOND)
@@ -699,12 +699,12 @@ WHERE `id` = `p_user_id`
     AND (`locked_until` IS NULL OR `locked_until` <= CURRENT_TIMESTAMP)$$
 
 DROP PROCEDURE IF EXISTS `RecordOwnedProviderSync`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `RecordOwnedProviderSync` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_synced_at` DATETIME)  MODIFIES SQL DATA SQL SECURITY INVOKER UPDATE `kptv_stream_providers`
+CREATE PROCEDURE `RecordOwnedProviderSync` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_synced_at` DATETIME)  MODIFIES SQL DATA SQL SECURITY INVOKER UPDATE `kptv_stream_providers`
 SET `sp_last_synced` = `p_synced_at`
 WHERE `u_id` = `p_user_id` AND `id` = `p_provider_id`$$
 
 DROP PROCEDURE IF EXISTS `RemoveOwnedMissingStreams`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `RemoveOwnedMissingStreams` (IN `p_user_id` BIGINT, IN `p_missing_ids` JSON, IN `p_delete_streams` BOOLEAN)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `RemoveOwnedMissingStreams` (IN `p_user_id` BIGINT, IN `p_missing_ids` JSON, IN `p_delete_streams` BOOLEAN)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     IF `p_missing_ids` IS NULL OR JSON_TYPE(`p_missing_ids`) <> 'ARRAY'
         OR JSON_LENGTH(`p_missing_ids`) NOT BETWEEN 1 AND 1000 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid missing-stream selection';
@@ -726,7 +726,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `RemoveOwnedMiss
 END$$
 
 DROP PROCEDURE IF EXISTS `RemoveOwnedProviders`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `RemoveOwnedProviders` (IN `p_user_id` BIGINT, IN `p_provider_ids` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `RemoveOwnedProviders` (IN `p_user_id` BIGINT, IN `p_provider_ids` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     DECLARE `v_provider_id` BIGINT;
     DECLARE `v_owned` INT UNSIGNED DEFAULT 0;
     DECLARE `v_done` BOOLEAN DEFAULT FALSE;
@@ -802,7 +802,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `RemoveOwnedProv
 END$$
 
 DROP PROCEDURE IF EXISTS `RenewPendingAccountActivation`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `RenewPendingAccountActivation` (IN `p_username` VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_email` VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_current_password_hash` VARBINARY(255), IN `p_activation_hash` CHAR(64) CHARACTER SET ascii)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `RenewPendingAccountActivation` (IN `p_username` VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_email` VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, IN `p_current_password_hash` VARBINARY(255), IN `p_activation_hash` CHAR(64) CHARACTER SET ascii)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE `kptv_users`
     SET `u_hash` = `p_activation_hash`, `activation_expires` = DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 24 HOUR)
     WHERE `u_name` = `p_username` AND `u_email` = `p_email` AND `u_active` = 0
@@ -815,14 +815,14 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `RenewPendingAcc
 END$$
 
 DROP PROCEDURE IF EXISTS `RevokeUserSession`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `RevokeUserSession` (IN `p_user_id` BIGINT, IN `p_token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin)  MODIFIES SQL DATA SQL SECURITY INVOKER UPDATE `kptv_users`
+CREATE PROCEDURE `RevokeUserSession` (IN `p_user_id` BIGINT, IN `p_token` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin)  MODIFIES SQL DATA SQL SECURITY INVOKER UPDATE `kptv_users`
 SET `session_token` = NULL
 WHERE `id` = `p_user_id`
     AND `session_token` = `p_token`
     AND `p_token` <> ''$$
 
 DROP PROCEDURE IF EXISTS `ToggleOwnedStreamsActive`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ToggleOwnedStreamsActive` (IN `p_user_id` BIGINT, IN `p_stream_ids` JSON, IN `p_source_type` TINYINT, IN `p_source_active` BOOLEAN)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `ToggleOwnedStreamsActive` (IN `p_user_id` BIGINT, IN `p_stream_ids` JSON, IN `p_source_type` TINYINT, IN `p_source_active` BOOLEAN)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     IF `p_stream_ids` IS NULL OR JSON_TYPE(`p_stream_ids`) <> 'ARRAY'
         OR JSON_LENGTH(`p_stream_ids`) NOT BETWEEN 1 AND 1000
         OR `p_source_type` IS NULL OR `p_source_type` NOT IN (0, 4, 5, 10) THEN
@@ -840,23 +840,23 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ToggleOwnedStre
 END$$
 
 DROP PROCEDURE IF EXISTS `ToggleUserActiveStatus`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `ToggleUserActiveStatus` (IN `p_user_id` BIGINT, IN `p_current_user_id` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER UPDATE `kptv_users`
+CREATE PROCEDURE `ToggleUserActiveStatus` (IN `p_user_id` BIGINT, IN `p_current_user_id` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER UPDATE `kptv_users`
 SET `u_active` = IF(`u_active`, 0, 1)
 WHERE `id` = `p_user_id` AND `id` <> `p_current_user_id`$$
 
 DROP PROCEDURE IF EXISTS `UnlockUserAccount`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `UnlockUserAccount` (IN `p_user_id` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER UPDATE `kptv_users`
+CREATE PROCEDURE `UnlockUserAccount` (IN `p_user_id` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER UPDATE `kptv_users`
 SET `login_attempts` = 0, `locked_until` = NULL
 WHERE `id` = `p_user_id`$$
 
 DROP PROCEDURE IF EXISTS `UpdateManagedUser`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `UpdateManagedUser` (IN `p_first_name` VARCHAR(128), IN `p_last_name` VARCHAR(128), IN `p_email` VARCHAR(512), IN `p_role` TINYINT, IN `p_user_id` BIGINT, IN `p_current_user_id` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER UPDATE kptv_users
+CREATE PROCEDURE `UpdateManagedUser` (IN `p_first_name` VARCHAR(128), IN `p_last_name` VARCHAR(128), IN `p_email` VARCHAR(512), IN `p_role` TINYINT, IN `p_user_id` BIGINT, IN `p_current_user_id` BIGINT)  MODIFIES SQL DATA SQL SECURITY INVOKER UPDATE kptv_users
 SET u_fname = p_first_name, u_lname = p_last_name, u_email = p_email, u_role = p_role,
     u_updated = CURRENT_TIMESTAMP
 WHERE id = p_user_id AND (id <> p_current_user_id OR p_role = 99)$$
 
 DROP PROCEDURE IF EXISTS `UpdateSyncEpisode`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `UpdateSyncEpisode` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_series_row_id` BIGINT, IN `p_episode_id` BIGINT UNSIGNED, IN `p_row` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `UpdateSyncEpisode` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_series_row_id` BIGINT, IN `p_episode_id` BIGINT UNSIGNED, IN `p_row` JSON)  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE kptv_stream_episodes AS episode
     INNER JOIN JSON_TABLE(p_row, '$' COLUMNS (
         se_prov_ep_id varchar(64) PATH '$.se_prov_ep_id',
@@ -907,7 +907,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `UpdateSyncEpiso
 END$$
 
 DROP PROCEDURE IF EXISTS `UpdateSyncOriginalName`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `UpdateSyncOriginalName` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_name` VARCHAR(1024))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `UpdateSyncOriginalName` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_name` VARCHAR(1024))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE kptv_streams
     SET s_orig_name = p_name, s_updated = s_updated
     WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg;
@@ -915,7 +915,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `UpdateSyncOrigi
 END$$
 
 DROP PROCEDURE IF EXISTS `UpdateSyncSeriesTimestamp`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `UpdateSyncSeriesTimestamp` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_modified` VARCHAR(64))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `UpdateSyncSeriesTimestamp` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_modified` VARCHAR(64))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE kptv_streams
     SET s_series_modified = p_modified, s_updated = s_updated
     WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg;
@@ -923,7 +923,7 @@ CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `UpdateSyncSerie
 END$$
 
 DROP PROCEDURE IF EXISTS `UpdateSyncStreamUri`$$
-CREATE DEFINER=`ajRO7i4ZEethB3SiiGmRMUy5OzSaq0Se`@`%` PROCEDURE `UpdateSyncStreamUri` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_uri` VARCHAR(2048), IN `p_extras` VARCHAR(2048))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `UpdateSyncStreamUri` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_uri` VARCHAR(2048), IN `p_extras` VARCHAR(2048))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE kptv_streams
     SET s_stream_uri = p_uri, s_extras = p_extras, s_updated = s_updated
     WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg;
