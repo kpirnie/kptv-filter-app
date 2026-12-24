@@ -17,16 +17,12 @@ defined('KPTV_PATH') || die('Direct Access is not allowed!');
 // this layout contains session-specific navigation and CSRF tokens
 header('Cache-Control: private, no-store');
 
-// get the route we're in
-$current_route = \KPT\Router::getCurrentRoute();
-
-// get the current user and role
+// share one authenticated user and export token across the navigation views
 $currentUser = KPTV_User::get_current_user() ?: null;
-$user_for_export = $currentUser ? KPTV::getExportToken($currentUser->id) : '';
-$user_role = $currentUser?->role ?: 0;
-
-// hold the route path
-$route_path = $current_route->path;
+$navigation = [
+    'currentUser' => $currentUser,
+    'user_for_export' => $currentUser ? KPTV::getExportToken($currentUser->id) : '',
+];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -53,12 +49,12 @@ $route_path = $current_route->path;
 <body uk-height-viewport="offset-top: true">
     <?php
     // main navigation
-    KPTV::include_view('wrapper/nav-main');
+    KPTV::include_view('wrapper/nav-main', $navigation);
     ?>
     <div uk-grid class="uk-grid-collapse uk-flex-1" uk-height-viewport="expand: true">
         <?php
         // include the sidebar
-        KPTV::include_view('wrapper/sidebar');
+        KPTV::include_view('wrapper/sidebar', $navigation);
         ?>
         <div class="uk-width-expand">
             <main class="kptv-main">

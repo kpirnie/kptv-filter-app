@@ -14,9 +14,6 @@
 // define the primary app path if not already defined
 defined('KPTV_PATH') || die('Direct Access is not allowed!');
 
-// compute export token for sidebar links
-$currentUser = KPTV_User::get_current_user() ?: null;
-$user_for_export = $currentUser ? KPTV::getExportToken($currentUser->id) : '';
 ?>
 
 <!-- Navigation -->
@@ -46,7 +43,7 @@ $user_for_export = $currentUser ? KPTV::getExportToken($currentUser->id) : '';
                             </ul>
                         </div>
                     </li>
-                    <?php if (KPTV_User::is_user_logged_in()): ?>
+                    <?php if ($currentUser !== null): ?>
                         <li class="<?php echo KPTV::active_link('streams'); ?>">
                             <a href="#">Stream Manager <span uk-navbar-parent-icon></span></a>
                             <div class="uk-navbar-dropdown">
@@ -93,7 +90,7 @@ $user_for_export = $currentUser ? KPTV::getExportToken($currentUser->id) : '';
                     <?php endif; ?>
                     <?php
                     // check if we're an admin
-                    if ($currentUser->role == 99) {
+                    if (($currentUser?->role ?? 0) == 99) {
                     ?>
                         <li class="">
                             <a href="/users/admin">User Admin</a>
@@ -108,7 +105,7 @@ $user_for_export = $currentUser ? KPTV::getExportToken($currentUser->id) : '';
                                 <?php
 
                                 // check if there is a user object, and a user id
-                                if (KPTV_User::is_user_logged_in()) {
+                                if ($currentUser !== null) {
                                 ?>
                                     <li><a href="/users/changepass">Change Your Password</a></li>
                                     <li class="uk-nav-divider"></li>

@@ -18,11 +18,7 @@ defined('KPTV_PATH') || die('Direct Access is not allowed!');
 ob_start();
 
 // is there a logged in user?
-if (KPTV_User::is_user_logged_in()):
-
-    // compute export token for sidebar links
-    $currentUser = KPTV_User::get_current_user() ?: null;
-    $user_for_export = $currentUser ? KPTV::getExportToken($currentUser->id) : '';
+if ($currentUser !== null):
 ?>
 
     <li class="uk-nav-header">STREAM MANAGER</li>
@@ -99,7 +95,7 @@ if (KPTV_User::is_user_logged_in()):
 <li class="uk-nav-header">ACCOUNT MANAGER</li>
 <?php
 // check if we're an admin
-if ($currentUser->role == 99) {
+if (($currentUser?->role ?? 0) == 99) {
 ?>
     <li>
         <a href="/users/admin">
@@ -118,7 +114,7 @@ if ($currentUser->role == 99) {
     <ul class="uk-nav-sub">
         <?php
         // check if there is a user object, and a user id
-        if (KPTV_User::is_user_logged_in()) {
+        if ($currentUser !== null) {
         ?>
             <li><a href="/users/changepass">Change Your Password</a></li>
             <li><button type="submit" form="kptv-logout" class="uk-button uk-button-text">Logout of Your Account</button></li>
