@@ -61,7 +61,9 @@ class XtremeCodesProvider extends BaseProvider
         // Existing callers still get an aggregate listing
         $allStreams = [];
         foreach ($sources as $streamType => [$url, $label]) {
-            array_push($allStreams, ...$this->fetchListing($url, $streamType, $label));
+            foreach ($this->fetchListing($url, $streamType, $label) as $stream) {
+                $allStreams[] = $stream;
+            }
             if ($streamType !== 10) {
                 sleep(1);
             }
@@ -90,17 +92,21 @@ class XtremeCodesProvider extends BaseProvider
                 throw new \RuntimeException("Missing name in catalog listing for type {$streamType}");
             }
 
+            $extension = $item['container_extension'] ?? null;
+            $extension = is_string($extension) && $extension !== '' ? $extension : $this->streamTypeExt;
             $uri = match ($streamType) {
                 0 => strtr($this->streamLive, ['{id}' => $streamId]),
                 4 => strtr($this->streamVod, [
                     '{id}' => $streamId,
-                    '{ext}' => rawurlencode((string)($item['container_extension'] ?? '') ?: $this->streamTypeExt),
+                    '{ext}' => rawurlencode($extension),
                 ]),
                 10 => strtr($this->apiSeriesInfo, ['{id}' => $streamId]),
             };
 
-            $catId = (string)($item['category_id'] ?? '');
-            $catName = $this->categoryMaps[$streamType][$catId] ?? ($item['category_name'] ?? null);
+            $catId = $item['category_id'] ?? null;
+            $catId = is_int($catId) || is_string($catId) ? $catId : '';
+            $fallbackGroup = $item['category_name'] ?? null;
+            $catName = $this->categoryMaps[$streamType][$catId] ?? (is_string($fallbackGroup) ? $fallbackGroup : null);
 
             $typeId = $streamType;
             if ($streamType === 0 && (str_contains($name, '24/7') || str_contains($catName ?? '', '24/7'))) {
@@ -111,16 +117,19 @@ class XtremeCodesProvider extends BaseProvider
             }
 
             if ($streamType === 10) {
-                $this->seriesModified[(string)$streamId] = (string)($item['last_modified'] ?? '');
+                $timestamp = $item['last_modified'] ?? '';
+                $this->seriesModified[$streamId] = is_int($timestamp) || is_string($timestamp) ? (string)$timestamp : '';
             }
 
+            $tvgId = $item['epg_channel_id'] ?? $item['tmdb_id'] ?? null;
+            $logo = $item['stream_icon'] ?? $item['cover'] ?? null;
             $streams[] = [
                 's_type_id' => $typeId,
                 's_orig_name' => $name,
-                's_tvg_id' => $item['epg_channel_id'] ?? $item['tmdb_id'] ?? null,
+                's_tvg_id' => is_string($tvgId) || is_int($tvgId) ? (string)$tvgId : null,
                 's_stream_uri' => $uri,
                 's_tvg_group' => $catName,
-                's_tvg_logo' => $item['stream_icon'] ?? $item['cover'] ?? null,
+                's_tvg_logo' => is_string($logo) ? $logo : null,
                 's_extras' => $streamType === 10 ? (string)$streamId : null
             ];
         }
@@ -128,21 +137,24 @@ class XtremeCodesProvider extends BaseProvider
         return $streams;
     }
 
-    private function fetchCatalog(string $url): array
+    /**
+     * @return \Generator<int, array<string, mixed>>
+     */
+    private function fetchCatalog(string $url): \Generator
     {
-        $data = json_decode($this->makeRequest($url));
+        $data = json_decode($this->makeRequest($url), flags: JSON_BIGINT_AS_STRING);
 
         if (!is_array($data)) {
             throw new \RuntimeException('Invalid Xtream response: expected a JSON list');
         }
 
-        return array_map(static function ($item): array {
+        foreach ($data as $index => $item) {
             if (!is_object($item)) {
                 throw new \RuntimeException('Invalid Xtream catalog item');
             }
 
-            return (array)$item;
-        }, $data);
+            yield $index => (array)$item;
+        }
     }
 
     private function readCatalogId(array $item, int $type): string
@@ -174,21 +186,21 @@ class XtremeCodesProvider extends BaseProvider
             }
 
             try {
-                $data = $this->fetchCatalog($url);
-            } catch (\Exception $e) {
-                echo "⚠️  Error fetching categories for type {$typeId}: {$e->getMessage()}\n";
-                continue;
-            }
+                $categories = [];
+                foreach ($this->fetchCatalog($url) as $cat) {
+                    $catId = $cat['category_id'] ?? null;
+                    $catName = $cat['category_name'] ?? null;
 
-            foreach ($data as $cat) {
-                $catId = (string)($cat['category_id'] ?? '');
-                $catName = trim((string)($cat['category_name'] ?? ''));
+                    if ((!is_int($catId) && !is_string($catId)) || $catId === ''
+                        || !is_string($catName) || trim($catName) === '') {
+                        continue;
+                    }
 
-                if ($catId === '' || $catName === '') {
-                    continue;
+                    $categories[$catId] = trim($catName);
                 }
-
-                $this->categoryMaps[$typeId][$catId] = $catName;
+                $this->categoryMaps[$typeId] = $categories;
+            } catch (\RuntimeException $e) {
+                echo "⚠️  Error fetching categories for type {$typeId}: {$e->getMessage()}\n";
             }
         }
 
@@ -211,7 +223,15 @@ class XtremeCodesProvider extends BaseProvider
 
         foreach ($this->fetchCatalog($this->apiSeries) as $item) {
             $seriesId = $this->readCatalogId($item, 10);
-            $modified[$seriesId] = (string)($item['last_modified'] ?? '');
+            $timestamp = $item['last_modified'] ?? '';
+            if (!is_int($timestamp) && !is_string($timestamp)) {
+                throw new \RuntimeException('Invalid modification timestamp in the series catalog');
+            }
+            $timestamp = (string)$timestamp;
+            if (isset($modified[$seriesId]) && $modified[$seriesId] !== $timestamp) {
+                throw new \RuntimeException('Conflicting modification timestamps for the same series ID');
+            }
+            $modified[$seriesId] = $timestamp;
         }
 
         return $modified;
@@ -247,12 +267,13 @@ class XtremeCodesProvider extends BaseProvider
                 } elseif ($body === '') {
                     $error = "HTTP {$status} - empty response";
                 } else {
-                    $data = json_decode($body, true);
+                    $data = json_decode($body, true, flags: JSON_BIGINT_AS_STRING);
 
                     if (json_last_error() !== JSON_ERROR_NONE) {
                         $error = "HTTP {$status} - invalid JSON (" . strlen($body) . " bytes): "
                             . json_last_error_msg();
-                    } elseif (is_array($data['episodes'] ?? null)) {
+                    } elseif (is_array($data['episodes'] ?? null)
+                        && ($data['episodes'] !== [] || empty($data['detail']))) {
                         $out[$seriesId] = $data;
                         continue;
                     } elseif (is_array($data) && array_key_exists('detail', $data)) {

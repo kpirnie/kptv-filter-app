@@ -43,7 +43,7 @@ abstract class BaseProvider
      * Returns array keyed by the same keys as $urls.
      *
      * @param  array<int|string, string> $urls
-     * @return array<int|string, array{body: string, status: int, result: int}>
+     * @return array<int|string, array{body: string, status: int, result: int, too_large: bool}>
      */
     protected function makeMultiRequest(array $urls, array $headers = []): array
     {

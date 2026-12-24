@@ -29,7 +29,8 @@ class M3UProvider extends BaseProvider
         $pending = null;
         $size = strlen($content);
 
-        for ($offset = 0; $offset < $size;) {
+        $offset = str_starts_with($content, "\xEF\xBB\xBF") ? 3 : 0;
+        for (; $offset < $size;) {
             $length = strcspn($content, "\r\n", $offset);
             $line = trim(substr($content, $offset, $length));
             $offset += $length;
@@ -46,11 +47,18 @@ class M3UProvider extends BaseProvider
                 continue;
             }
 
-            if ($pending === null || $line === '' || str_starts_with($line, '#')) {
+            if ($line === '' || str_starts_with($line, '#')) {
                 continue;
             }
 
-            if ($pending['name'] === '' || !preg_match('#^(?:https?|rtmps?|rmmps|rtsp|srt)://.+#i', $line)) {
+            if ($pending === null) {
+                throw new \RuntimeException('M3U playlist contains a stream URL without EXTINF metadata');
+            }
+
+            $url = parse_url($line);
+            if ($pending['name'] === '' || !isset($url['scheme'], $url['host'])
+                || !preg_match('/\A(?:https?|rtmps?|rmmps|rtsp|srt)\z/i', $url['scheme'])
+                || preg_match('/[\x00-\x20\x7f]/', $line)) {
                 throw new \RuntimeException('M3U playlist contains an incomplete stream entry');
             }
 

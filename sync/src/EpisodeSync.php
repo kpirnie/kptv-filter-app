@@ -148,7 +148,8 @@ class EpisodeSync
 
             foreach ($episodes as $ep) {
                 $id = $ep['id'] ?? null;
-                if (!is_array($ep) || (!is_int($id) && !is_string($id)) || (string)$id === '') {
+                if (!is_array($ep) || (!is_int($id) && !is_string($id))
+                    || !preg_match('/\A[^\x00-\x20\x7f]{1,64}\z/u', (string)$id)) {
                     throw new \RuntimeException('Episode response contains an invalid ID');
                 }
                 $episodeId = (string)$id;
