@@ -2,41 +2,28 @@ const csrfToken = document
   .querySelector('meta[name="csrf-token"]')
   ?.getAttribute("content");
 
-// intercept XHR
-if (typeof XMLHttpRequest !== "undefined" && csrfToken) {
-  const _open = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = function (...args) {
-    this._method = args[0];
-    return _open.apply(this, args);
-  };
-  const _send = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.send = function (...args) {
-    if (this._method?.toUpperCase() === "POST") {
-      this.setRequestHeader("X-CSRF-TOKEN", csrfToken);
-      this.setRequestHeader("X-Requested-With", "XMLHttpRequest");
-    }
-    return _send.apply(this, args);
-  };
-}
-
-// intercept fetch
+// Keep form tokens on same-origin requests. DataTables supplies its own token.
 if (typeof window.fetch !== "undefined" && csrfToken) {
-  const _fetch = window.fetch;
-  window.fetch = function (input, init = {}) {
-    const method = (init.method || "GET").toUpperCase();
-    if (method === "POST") {
-      init.headers = new Headers(init.headers);
-      init.headers.set("X-Requested-With", "XMLHttpRequest");
-      if (!init.headers.has("X-KPT-DataTables-Token")) {
-        if (!init.headers.has("X-CSRF-TOKEN")) {
-          init.headers.set("X-CSRF-TOKEN", csrfToken);
-        }
-        if (init.body instanceof FormData) {
-          init.body.append("csrf", csrfToken);
-        }
-      }
+  const fetchRequest = window.fetch;
+  window.fetch = function (input, init) {
+    const request = input instanceof Request ? input : null;
+    const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
+    if (method !== "POST") {
+      return fetchRequest.call(this, input, init);
     }
-    return _fetch.call(this, input, init);
+
+    const url = new URL(request?.url ?? input, document.baseURI);
+    if (url.origin !== window.location.origin) {
+      return fetchRequest.call(this, input, init);
+    }
+
+    const headers = new Headers(init?.headers ?? request?.headers);
+    headers.set("X-Requested-With", "XMLHttpRequest");
+    if (!headers.has("X-KPT-DataTables-Token") && !headers.has("X-CSRF-TOKEN")) {
+      headers.set("X-CSRF-TOKEN", csrfToken);
+    }
+
+    return fetchRequest.call(this, input, { ...init, headers });
   };
 }
 
