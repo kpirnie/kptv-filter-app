@@ -67,47 +67,52 @@ class GroupBackfill
             $where[] = new WhereClause('s_type_id', 4, ComparisonOperator::NE);
         }
 
-        while (true) {
-            $dbStreams = $this->db->usesAppProcedures()
-                ? $this->db->call_proc('ListSyncGroupCandidates', [$userId, $providerId, $skipVod, $lastId, self::CHUNK], fetch: true)
-                : $this->db->get_all(
-                    table: 'streams',
-                    columns: ['id', 's_type_id', 's_orig_name', 's_stream_uri', 's_tvg_group'],
-                    where: [...$where, new WhereClause('id', $lastId, ComparisonOperator::GT)],
-                    order_by: [new OrderByClause('id')],
-                    limit: self::CHUNK
-                );
+        do {
+            $batchUpdated = 0;
+            $this->db->transaction();
+            try {
+                $this->db->lockSyncProvider($provider);
+                $dbStreams = $this->db->usesAppProcedures()
+                    ? $this->db->call_proc('ListSyncGroupCandidates', [$userId, $providerId, $skipVod, $lastId, self::CHUNK], fetch: true)
+                    : $this->db->get_all(
+                        table: 'streams',
+                        columns: ['id', 's_type_id', 's_orig_name', 's_stream_uri', 's_tvg_group'],
+                        where: [...$where, new WhereClause('id', $lastId, ComparisonOperator::GT)],
+                        order_by: [new OrderByClause('id')],
+                        limit: self::CHUNK
+                    );
 
-            if (empty($dbStreams)) {
-                break;
+                $batchCount = count($dbStreams ?? []);
+                foreach ($dbStreams ?? [] as $stream) {
+                    $lastId = $stream['id'];
+                    $group = $groups[$this->streamKey($stream)] ?? null;
+
+                    if ($group === null || (string)$stream['s_tvg_group'] !== '') {
+                        continue;
+                    }
+
+                    $changed = $this->db->usesAppProcedures()
+                        ? $this->db->callAffectedProcedure('BackfillSyncStreamGroup', [$userId, $providerId, $lastId, $group, $stream['s_type_id'], $stream['s_orig_name'], $stream['s_stream_uri']])
+                        : $this->db->updateStreamFields($userId, $providerId, (int)$lastId, ['s_tvg_group' => $group], [
+                            new WhereClause('s_type_id', $stream['s_type_id'], ComparisonOperator::EQ),
+                            new WhereClause('s_orig_name', $stream['s_orig_name'], ComparisonOperator::EQ),
+                            new WhereClause('s_stream_uri', $stream['s_stream_uri'], ComparisonOperator::EQ),
+                            new WhereClause("COALESCE(s_tvg_group, '')", '', ComparisonOperator::EQ),
+                        ]);
+                    $batchUpdated += $changed;
+                }
+                $this->db->commit();
+            } catch (\Throwable $error) {
+                $this->db->rollback();
+                throw $error;
             }
 
-            foreach ($dbStreams as $stream) {
-                $lastId = $stream['id'];
-                $group = $groups[$this->streamKey($stream)] ?? null;
-
-                if ($group === null || (string)$stream['s_tvg_group'] !== '') {
-                    continue;
-                }
-
-                $changed = $this->db->usesAppProcedures()
-                    ? $this->db->callAffectedProcedure('BackfillSyncStreamGroup', [$userId, $providerId, $lastId, $group, $stream['s_type_id'], $stream['s_orig_name'], $stream['s_stream_uri']])
-                    : $this->db->updateStreamFields($userId, $providerId, (int)$lastId, ['s_tvg_group' => $group], [
-                        new WhereClause('s_type_id', $stream['s_type_id'], ComparisonOperator::EQ),
-                        new WhereClause('s_orig_name', $stream['s_orig_name'], ComparisonOperator::EQ),
-                        new WhereClause('s_stream_uri', $stream['s_stream_uri'], ComparisonOperator::EQ),
-                        new WhereClause("COALESCE(s_tvg_group, '')", '', ComparisonOperator::EQ),
-                    ]);
-                $updated += $changed;
-
-                if ($changed && $updated % 500 === 0) {
-                    echo sprintf("  Updated %s groups...\n", number_format($updated));
-                }
+            $updated += $batchUpdated;
+            if ($batchUpdated) {
+                echo sprintf("  Updated %s groups...\n", number_format($updated));
             }
-
             unset($dbStreams);
-            gc_collect_cycles();
-        }
+        } while ($batchCount === self::CHUNK);
 
         echo sprintf("Updated %s stream groups\n", number_format($updated));
 
