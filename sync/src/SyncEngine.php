@@ -139,7 +139,7 @@ class SyncEngine
         $tempRecords = [];
 
         foreach ($rawStreams as $stream) {
-            $tempRecords[] = [
+            $record = [
                 'u_id' => $userId,
                 'p_id' => $providerId,
                 's_type_id' => $stream['s_type_id'],
@@ -150,6 +150,16 @@ class SyncEngine
                 's_extras' => $stream['s_extras'] ?? null,
                 's_group' => $stream['s_tvg_group'] ?? null
             ];
+
+            KpDb::validateTextColumns($record, [
+                's_orig_name' => 1024,
+                's_stream_uri' => 2048,
+                's_tvg_id' => 1024,
+                's_tvg_logo' => 2048,
+                's_extras' => 2048,
+                's_group' => 1024,
+            ]);
+            $tempRecords[] = $record;
 
             if (count($tempRecords) >= 1000) {
                 if ($this->db->usesAppProcedures()) {

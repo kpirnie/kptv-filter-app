@@ -161,7 +161,7 @@ class EpisodeSync
                 $info = is_array($ep['info'] ?? null) ? $ep['info'] : [];
                 $ext = (string)($ep['container_extension'] ?? '');
 
-                $records[$episodeId] = [
+                $record = [
                     'u_id' => $userId,
                     'p_id' => $providerId,
                     's_id' => $streamId,
@@ -187,6 +187,26 @@ class EpisodeSync
                     'se_added' => (int)($ep['added'] ?? 0),
                     'se_extras' => json_encode($ep)
                 ];
+
+                KpDb::validateTextColumns($record, [
+                    'se_title' => 1024,
+                    'se_container_ext' => 16,
+                    'se_stream_uri' => 2048,
+                    'se_duration' => 32,
+                    'se_release_date' => 32,
+                    'se_tmdb_id' => 64,
+                    'se_cover' => 2048,
+                    'se_cover_big' => 2048,
+                    'se_custom_sid' => 256,
+                    'se_direct_source' => 2048,
+                ]);
+                foreach (['se_plot', 'se_video', 'se_audio', 'se_extras'] as $field) {
+                    $value = $record[$field];
+                    if ($value !== null && (!is_string($value) || strlen($value) > 65535)) {
+                        throw new \RuntimeException("Provider returned an invalid or oversized value for {$field}");
+                    }
+                }
+                $records[$episodeId] = $record;
             }
         }
 

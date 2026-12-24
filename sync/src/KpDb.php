@@ -376,6 +376,27 @@ class KpDb
         return (int)$rows[0]['affected'];
     }
 
+    /**
+     * Reject values that JSON_TABLE would truncate before the write.
+     */
+    public static function validateTextColumns(array $row, array $limits): void
+    {
+        foreach ($limits as $field => $limit) {
+            $value = $row[$field] ?? null;
+            if ($value === null) {
+                continue;
+            }
+            if (!is_string($value) && !is_int($value) && !is_float($value)) {
+                throw new \RuntimeException("Provider returned an invalid value for {$field}");
+            }
+
+            $text = (string)$value;
+            if (strlen($text) > $limit && mb_strlen($text, 'UTF-8') > $limit) {
+                throw new \RuntimeException("Provider value for {$field} exceeds {$limit} characters");
+            }
+        }
+    }
+
     public function insertProcedureRows(string $procedure, array $rows, int $batchSize): void
     {
         $batch = [];
