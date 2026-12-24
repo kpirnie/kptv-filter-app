@@ -1577,14 +1577,64 @@ if (! class_exists('KPTV_Static')) {
                 };
             }
 
-            if (!$valid) {
+            $error = !$valid ? 'Invalid DataTables request or record ID.' : self::tableFieldError($table, $action);
+            if ($error !== null) {
                 http_response_code(400);
                 header('Content-Type: application/json');
-                echo json_encode(['success' => false, 'message' => 'Invalid DataTables request or record ID.']);
+                echo json_encode(['success' => false, 'message' => $error]);
                 exit;
             }
 
             $table->handleAjax();
+        }
+
+        /**
+         * Check submitted dropdown values against the configured options.
+         */
+        private static function tableFieldError(\KPT\DataTables $table, string $action): ?string
+        {
+            $config = match ($action) {
+                'add_record' => $table->getAddFormConfig()['fields'] ?? [],
+                'edit_record' => $table->getEditFormConfig()['fields'] ?? [],
+                'inline_edit' => ($table->getEditFormConfig()['fields'] ?? []) + $table->getColumns(),
+                default => [],
+            };
+            if (!$config) {
+                return null;
+            }
+
+            if ($action === 'inline_edit') {
+                $rawField = $_POST['field'] ?? null;
+                if (!is_string($rawField)) {
+                    return 'Invalid field selection.';
+                }
+                $field = trim($rawField);
+                $unqualified = explode('.', $field)[1] ?? $field;
+                $configField = isset($config[$field]) ? $field : $unqualified;
+                $fields = [$configField => $_POST['value'] ?? null];
+            } else {
+                $fields = [];
+                foreach ($_POST as $field => $value) {
+                    $fields[preg_replace('/[^a-zA-Z0-9_.-]/', '', trim((string)$field))] = $value;
+                }
+            }
+
+            foreach ($fields as $field => $value) {
+                $options = $config[$field]['options'] ?? null;
+                if (($config[$field]['type'] ?? null) !== 'select' || !is_array($options)) {
+                    continue;
+                }
+
+                if ((is_string($value) || is_int($value))
+                    && (array_key_exists(trim((string)$value), $options)
+                        || (trim((string)$value) === '' && empty($config[$field]['required'])))) {
+                    continue;
+                }
+
+                return 'Select one of the available options.';
+            }
+
+            return null;
         }
 
         /**
