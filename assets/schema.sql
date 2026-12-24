@@ -98,7 +98,7 @@ CREATE TABLE `kptv_stream_providers` (
   `sp_cnx_limit` int(4) NOT NULL DEFAULT 1,
   `sp_sub_length` int(4) NOT NULL DEFAULT 0,
   `sp_contact` varchar(256) DEFAULT NULL,
-  `sp_cost` float NOT NULL DEFAULT 0,
+  `sp_cost` decimal(41,2) NOT NULL DEFAULT 0.00,
   `sp_expires` date DEFAULT NULL,
   `sp_type` tinyint(1) NOT NULL DEFAULT 0,
   `sp_domain` varchar(256) NOT NULL,

@@ -27,6 +27,16 @@ $dt = new class ($dbconf) extends \KPT\DataTables {
         unset($actions['actions']['delete']);
         return $actions;
     }
+
+    public function getTableSchema(): array
+    {
+        $schema = parent::getTableSchema();
+        if (isset($schema['sp_cost'])) {
+            // Pass the checked decimal string through the shared library without a numeric cast.
+            $schema['sp_cost']['type'] = 'text';
+        }
+        return $schema;
+    }
 };
 
 // setup the provider forms and actions
@@ -82,7 +92,7 @@ $dt->table('kptv_stream_providers p')
 $action = $_POST['action'] ?? $_GET['action'] ?? null;
 $action = is_string($action) ? preg_replace('/[^a-zA-Z0-9_.-]/', '', trim($action)) : null;
 
-// DataTables preserves fractional values only when it receives a PHP float.
+// Normalize provider costs without passing them through a floating-point value.
 if (in_array($action, ['add_record', 'edit_record'], true)) {
     foreach ($_POST as $field => $value) {
         if (preg_replace('/[^a-zA-Z0-9_.-]/', '', trim((string)$field)) !== 'sp_cost') {
@@ -90,14 +100,24 @@ if (in_array($action, ['add_record', 'edit_record'], true)) {
         }
 
         $cost = is_string($value) ? trim($value) : null;
-        if ($cost === null || ($cost !== '' && (!is_numeric($cost) || !is_finite((float)$cost)))) {
+        if ($cost === '') {
+            $cost = '0';
+        }
+
+        $parts = [];
+        $matched = $cost !== null && preg_match('/\A([+-]?)([0-9]*)(?:\.([0-9]*))?\z/', $cost, $parts);
+        $whole = ltrim($parts[2] ?? '', '0');
+        $cents = rtrim($parts[3] ?? '', '0');
+        if (!$matched || (($parts[2] ?? '') === '' && ($parts[3] ?? '') === '')
+            || strlen($whole) > 39 || strlen($cents) > 2) {
             http_response_code(400);
             header('Content-Type: application/json');
-            echo json_encode(['success' => false, 'message' => 'Enter a valid provider cost.']);
+            echo json_encode(['success' => false, 'message' => 'Enter a provider cost with no more than two decimal places.']);
             exit;
         }
 
-        $_POST[$field] = (float)$cost;
+        $sign = $parts[1] === '-' && ($whole !== '' || $cents !== '') ? '-' : '';
+        $_POST[$field] = $sign . ($whole === '' ? '0' : $whole) . '.' . str_pad($cents, 2, '0');
     }
 }
 
