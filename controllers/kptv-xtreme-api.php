@@ -451,6 +451,10 @@ if (! class_exists('KPTV_Xtream_API')) {
             foreach ($results as $row) {
                 $category = $catMap[$row->category_key] ?? null;
                 $catName = $category['category_name'] ?? $this->categoryName($row->category_name);
+                $lastModified = (string)($row->last_modified ?? '');
+                if (!$lastModified || \Kptv\IptvSync\EpisodeSync::lastLocalRefresh($lastModified) !== null) {
+                    $lastModified = (string)($row->added ?? 0);
+                }
                 $series[] = [
                     'num' => $idx,
                     'name' => $row->name,
@@ -461,7 +465,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                     'director' => '',
                     'genre' => $catName,
                     'release_date' => '',
-                    'last_modified' => $row->last_modified ?: (string)($row->added ?? 0),
+                    'last_modified' => $lastModified,
                     'rating' => '',
                     'rating_5based' => 0,
                     'backdrop_path' => [],

@@ -14,6 +14,8 @@ class EpisodeSync
 {
     private const TYPE_SERIES = 10;
     private const CHUNK = 50;
+    private const REFRESH_INTERVAL = 86400;
+    private const CHECKED_AT_PREFIX = 'checked_at:';
 
     public function __construct(
         private readonly KpDb $db,
@@ -58,6 +60,7 @@ class EpisodeSync
         $stale = [];
         $seen = [];
         $duplicates = [];
+        $now = time();
 
         foreach ($parents as $parent) {
             $seriesId = trim((string)($parent['s_extras'] ?? ''));
@@ -80,7 +83,11 @@ class EpisodeSync
             $current = $modified[$seriesId] ?? '';
             $stored = (string)($parent['s_series_modified'] ?? '');
 
-            if (!$this->force && $stored !== '' && $stored === $current) {
+            $checkedAt = $current === '' ? self::lastLocalRefresh($stored) : null;
+            if (!$this->force && (
+                ($current !== '' && $stored === $current)
+                || ($checkedAt !== null && $checkedAt <= $now && $now - $checkedAt < self::REFRESH_INTERVAL)
+            )) {
                 continue;
             }
 
@@ -126,6 +133,21 @@ class EpisodeSync
         }
 
         return $totals;
+    }
+
+    /**
+     * Read the last completed refresh recorded for a series with no upstream timestamp.
+     */
+    public static function lastLocalRefresh(string $stored): ?int
+    {
+        if (!str_starts_with($stored, self::CHECKED_AT_PREFIX)) {
+            return null;
+        }
+
+        $timestamp = filter_var(substr($stored, strlen(self::CHECKED_AT_PREFIX)), FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1],
+        ]);
+        return $timestamp === false ? null : $timestamp;
     }
 
     private function writeEpisodes(
@@ -287,10 +309,11 @@ class EpisodeSync
                 }
             }
 
+            $timestamp = $modified !== '' ? $modified : self::CHECKED_AT_PREFIX . time();
             if ($this->db->usesAppProcedures()) {
-                $this->db->call_proc('UpdateSyncSeriesTimestamp', [$userId, $providerId, $streamId, $modified], fetch: true);
+                $this->db->call_proc('UpdateSyncSeriesTimestamp', [$userId, $providerId, $streamId, $timestamp], fetch: true);
             } else {
-                $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_series_modified' => $modified]);
+                $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_series_modified' => $timestamp]);
             }
             $this->db->commit();
             return $written;

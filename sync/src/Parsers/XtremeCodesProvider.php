@@ -227,7 +227,10 @@ class XtremeCodesProvider extends BaseProvider
             if (!is_int($timestamp) && !is_string($timestamp)) {
                 throw new \RuntimeException('Invalid modification timestamp in the series catalog');
             }
-            $timestamp = (string)$timestamp;
+            $timestamp = trim((string)$timestamp);
+            if (in_array($timestamp, ['0', '0000-00-00 00:00:00'], true)) {
+                $timestamp = '';
+            }
             if (isset($modified[$seriesId]) && $modified[$seriesId] !== $timestamp) {
                 throw new \RuntimeException('Conflicting modification timestamps for the same series ID');
             }

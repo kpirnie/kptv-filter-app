@@ -311,7 +311,7 @@ Options:
   --check-all           Check all streams including inactive (testmissing only)
   --ignore <fields>     Fields to ignore during fixup (comma-separated)
                         Available: tvg_id, logo, tvg_group, guide, name, channel
-  --force               Refresh all episode data, ignoring last_modified (episodes only)
+  --force               Refresh all episode data, ignoring last_modified and the 24-hour cache (episodes only)
   --sync-ls             Sync Live (including 24/7) and Series, the default
   --live-only           Sync Live and 24/7 only
   --series-only         Sync Series only
