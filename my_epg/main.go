@@ -110,7 +110,7 @@ func mergeEPGFiles(srcFiles []string, outPath string) error {
 				case "programme":
 					channel := channels[strings.ToLower(strings.TrimSpace(attribute(start, "channel")))]
 					startTime := strings.Join(strings.Fields(attribute(start, "start")), " ")
-					key := progKey{Channel: channel, Start: startTime}
+					key := progKey{Channel: channel, Start: programmeStartKey(startTime)}
 					if _, seen := programmes[key]; channel == "" || startTime == "" || seen {
 						return dec.Skip()
 					}
@@ -229,6 +229,18 @@ func scanXMLTV(path, tag string, visit func(*xml.Decoder, xml.StartElement) erro
 			}
 		}
 	}
+}
+
+// programmeStartKey matches fully specified times across source time zones.
+func programmeStartKey(start string) string {
+	const timestamp = "20060102150405"
+	if len(start) == len(timestamp) {
+		start += " +0000"
+	}
+	if parsed, err := time.Parse(timestamp+" -0700", start); err == nil {
+		return parsed.UTC().Format(timestamp + " -0700")
+	}
+	return start
 }
 
 func attribute(element xml.StartElement, name string) string {
@@ -398,7 +410,7 @@ func downloadToTemp(url, dir, userAgent string) (string, error) {
 		return "", fmt.Errorf("download exceeds %d bytes", maxSourceBytes)
 	}
 
-	tmp, err := os.CreateTemp(dir, "epg-extra-*.xml")
+	tmp, err := os.CreateTemp(dir, "epg-extra-*.xml.tmp")
 	if err != nil {
 		return "", err
 	}
