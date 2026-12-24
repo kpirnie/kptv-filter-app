@@ -240,7 +240,10 @@ class XtremeCodesProvider extends BaseProvider
         return $modified;
     }
 
-    public function fetchSeriesInfo(array $seriesIds): array
+    /**
+     * @return \Generator<int|string, array> Episode seasons keyed by provider series ID
+     */
+    public function fetchSeriesInfo(array $seriesIds): \Generator
     {
         $urls = [];
 
@@ -248,11 +251,11 @@ class XtremeCodesProvider extends BaseProvider
             $urls[(string)$seriesId] = strtr($this->apiSeriesInfo, ['{id}' => rawurlencode((string)$seriesId)]);
         }
 
-        $out = [];
         $responses = $this->makeMultiRequest($urls, ['User-Agent: VLC/3.0.21 LibVLC/3.0.21']);
 
         foreach (array_keys($urls) as $seriesId) {
             $response = $responses[$seriesId] ?? null;
+            unset($responses[$seriesId]);
 
             if ($response === null) {
                 $error = 'No cURL response';
@@ -277,7 +280,10 @@ class XtremeCodesProvider extends BaseProvider
                             . json_last_error_msg();
                     } elseif (is_array($data['episodes'] ?? null)
                         && ($data['episodes'] !== [] || empty($data['detail']))) {
-                        $out[$seriesId] = $data;
+                        $episodes = $data['episodes'];
+                        unset($data, $body, $response);
+                        yield $seriesId => $episodes;
+                        unset($episodes);
                         continue;
                     } elseif (is_array($data) && array_key_exists('detail', $data)) {
                         $error = "HTTP {$status} - provider returned detail without episodes";
@@ -289,8 +295,6 @@ class XtremeCodesProvider extends BaseProvider
 
             echo "  Series {$seriesId}: {$error}\n";
         }
-
-        return $out;
     }
 
     public function buildEpisodeUri(string $episodeId, string $extension): string

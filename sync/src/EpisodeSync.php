@@ -13,7 +13,7 @@ use Kptv\IptvSync\Parsers\XtremeCodesProvider;
 class EpisodeSync
 {
     private const TYPE_SERIES = 10;
-    private const CHUNK = 50;
+    private const CHUNK = 8;
     private const REFRESH_INTERVAL = 86400;
     private const CHECKED_AT_PREFIX = 'checked_at:';
 
@@ -108,10 +108,9 @@ class EpisodeSync
         echo sprintf("Refreshing episodes for %s series\n", number_format(count($stale)));
 
         foreach (array_chunk(array_keys($stale), self::CHUNK) as $batch) {
-            $seriesInfo = $parser->fetchSeriesInfo($batch);
-            $totals['errors'] += count($batch) - count($seriesInfo);
-
-            foreach ($seriesInfo as $seriesId => $info) {
+            $received = 0;
+            foreach ($parser->fetchSeriesInfo($batch) as $seriesId => $episodes) {
+                $received++;
                 try {
                     $totals['episodes'] += $this->writeEpisodes(
                         $provider,
@@ -119,7 +118,7 @@ class EpisodeSync
                         (string)$seriesId,
                         $stale[$seriesId]['modified'],
                         $stale[$seriesId]['stored'],
-                        $info['episodes'],
+                        $episodes,
                         $parser
                     );
                 } catch (\Throwable $error) {
@@ -128,6 +127,7 @@ class EpisodeSync
                 }
             }
 
+            $totals['errors'] += count($batch) - $received;
             echo sprintf("  %s episodes written...\n", number_format($totals['episodes']));
             gc_collect_cycles();
         }
