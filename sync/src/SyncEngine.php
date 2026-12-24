@@ -101,7 +101,7 @@ class SyncEngine
 
         $this->db->transaction();
         try {
-            $this->db->lockSyncProvider($userId, $providerId);
+            $this->db->lockSyncProvider($provider);
             $this->clearStage($userId, $providerId, $type, $scope);
             $this->stageStreams($rawStreams, $userId, $providerId);
             unset($rawStreams);

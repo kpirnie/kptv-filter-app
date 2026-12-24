@@ -476,23 +476,35 @@ class KpDb
         }
     }
 
-    public function lockSyncProvider(int $userId, int $providerId): void
+    public function lockSyncProvider(array $provider): void
     {
         // SQLite serializes writers when the sync clears its staged rows
         if ($this->driver !== 'mysql') {
             return;
         }
 
+        $userId = (int)$provider['u_id'];
+        $providerId = (int)$provider['id'];
         if ($this->usesAppProcedures()) {
-            $rows = $this->call_proc('LockOwnedSyncProvider', [$userId, $providerId], fetch: true);
+            $locked = $this->call_proc('LockOwnedSyncProvider', [$userId, $providerId], fetch: true);
+            $rows = $locked ? $this->call_proc('ListSyncProviders', [$userId, $providerId], fetch: true) : null;
         } else {
             $table = $this->tablePrefix . 'stream_providers';
-            $rows = $this->db->query("SELECT id FROM {$table} WHERE id = ? AND u_id = ? FOR UPDATE")
+            $rows = $this->db->query("SELECT * FROM {$table} WHERE id = ? AND u_id = ? FOR UPDATE")
                 ->bind([$providerId, $userId])->asArray()->many()->fetch();
         }
 
         if (empty($rows)) {
             throw new \RuntimeException('Sync provider no longer exists');
+        }
+
+        // Refuse to reconcile a catalog fetched with a different endpoint or credentials.
+        $current = $rows[0];
+        $fields = ['sp_domain', 'sp_username', 'sp_password', 'sp_type', 'sp_stream_type', 'sp_should_filter'];
+        foreach ($fields as $field) {
+            if ((string)($provider[$field] ?? '') !== (string)($current[$field] ?? '')) {
+                throw new \RuntimeException('Provider settings changed during the fetch. Run the job again.');
+            }
         }
     }
 

@@ -58,7 +58,7 @@ class MissingChecker
 
         $this->db->transaction();
         try {
-            $this->db->lockSyncProvider($userId, $providerId);
+            $this->db->lockSyncProvider($provider);
 
             while (true) {
                 $streams = $this->db->usesAppProcedures()

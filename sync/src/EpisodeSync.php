@@ -107,8 +107,7 @@ class EpisodeSync
             foreach ($seriesInfo as $seriesId => $info) {
                 try {
                     $totals['episodes'] += $this->writeEpisodes(
-                        $userId,
-                        $providerId,
+                        $provider,
                         $stale[$seriesId]['id'],
                         (string)$seriesId,
                         $stale[$seriesId]['modified'],
@@ -130,8 +129,7 @@ class EpisodeSync
     }
 
     private function writeEpisodes(
-        int $userId,
-        int $providerId,
+        array $provider,
         int $streamId,
         string $seriesId,
         string $modified,
@@ -139,6 +137,8 @@ class EpisodeSync
         array $seasons,
         XtremeCodesProvider $parser
     ): int {
+        $userId = (int)$provider['u_id'];
+        $providerId = (int)$provider['id'];
         $records = [];
 
         foreach ($seasons as $seasonKey => $episodes) {
@@ -218,7 +218,7 @@ class EpisodeSync
         $this->db->transaction();
 
         try {
-            $this->db->lockSyncProvider($userId, $providerId);
+            $this->db->lockSyncProvider($provider);
             $parent = $this->db->usesAppProcedures()
                 ? ($this->db->call_proc('GetSyncSeriesParent', [$userId, $providerId, $streamId, $seriesId], fetch: true)[0] ?? null)
                 : $this->db->get_one(
