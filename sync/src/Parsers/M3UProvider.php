@@ -69,6 +69,7 @@ class M3UProvider extends BaseProvider
                 $streams[] = [
                     's_type_id' => $streamType,
                     's_orig_name' => $pending['name'],
+                    's_name' => $pending['title'],
                     's_stream_uri' => $line,
                     's_tvg_id' => $pending['tvg_id'],
                     's_tvg_group' => $pending['group'],
@@ -116,6 +117,7 @@ REGEX;
 
         return [
             'name' => $name !== '' ? $name : $title,
+            'title' => $title !== '' ? $title : $name,
             'tvg_id' => ($values['tvg-id'] ?? '') !== '' ? $values['tvg-id'] : null,
             'group' => ($values['group-title'] ?? '') !== '' ? $values['group-title'] : null,
             'logo' => ($values['tvg-logo'] ?? '') !== '' ? $values['tvg-logo'] : null,

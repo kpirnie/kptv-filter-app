@@ -104,7 +104,7 @@ class SyncEngine
         try {
             $this->db->lockSyncProvider($provider);
             $this->clearStage($userId, $providerId, $type, $scope);
-            $this->stageStreams($rawStreams, $userId, $providerId);
+            $displayNames = $this->stageStreams($rawStreams, $userId, $providerId);
             unset($rawStreams);
 
             echo "Syncing to main streams table...\n";
@@ -114,7 +114,8 @@ class SyncEngine
                 $type,
                 $scope,
                 $otherScope,
-                $parser instanceof M3UProvider
+                $parser instanceof M3UProvider,
+                $displayNames
             );
 
             $this->clearStage($userId, $providerId, $type, $scope);
@@ -138,13 +139,14 @@ class SyncEngine
         $this->db->delete('stream_temp', $scope);
     }
 
-    private function stageStreams(array $rawStreams, int $userId, int $providerId): void
+    private function stageStreams(array $rawStreams, int $userId, int $providerId): array
     {
         // Insert the current batch into the temporary table
         echo "Inserting streams into temporary table...\n";
 
         $insertedCount = 0;
         $tempRecords = [];
+        $displayNames = [];
 
         foreach ($rawStreams as $stream) {
             $record = [
@@ -168,6 +170,9 @@ class SyncEngine
                 's_group' => 1024,
             ]);
             $tempRecords[] = $record;
+            if (isset($stream['s_name'])) {
+                $displayNames[$record['s_type_id']][$record['s_orig_name']][$record['s_stream_uri']] ??= $stream['s_name'];
+            }
 
             if (count($tempRecords) >= 1000) {
                 if ($this->db->usesAppProcedures()) {
@@ -200,6 +205,7 @@ class SyncEngine
         }
 
         echo sprintf("Inserted %s records into temporary table\n", number_format($insertedCount));
+        return $displayNames;
     }
 
     private function syncTempToStreams(
@@ -208,7 +214,8 @@ class SyncEngine
         int $type,
         array $scope,
         array $otherScope,
-        bool $isM3u
+        bool $isM3u,
+        array $displayNames
     ): int {
         $useProcedures = $this->db->usesAppProcedures();
         $args = [$userId, $providerId, $type];
@@ -514,17 +521,15 @@ class SyncEngine
             echo "Inserting new streams...\n";
             $insertRecords = [];
             foreach ($inserts as $data) {
-                // Skip VOD streams
-                //if ((int)$data['s_type_id'] === 4) {
-                //    continue;
-                //}
+                $name = $displayNames[$data['s_type_id']][$data['s_orig_name']][$data['s_stream_uri']] ?? $data['s_orig_name'];
+                KpDb::validateTextColumns(['s_name' => $name], ['s_name' => 1024]);
                 $insertRecords[] = [
                     'u_id' => $data['u_id'],
                     'p_id' => $data['p_id'],
                     's_type_id' => $data['s_type_id'],
                     's_active' => 0,
                     's_channel' => '0',
-                    's_name' => $data['s_orig_name'],
+                    's_name' => $name,
                     's_orig_name' => $data['s_orig_name'],
                     's_stream_uri' => $data['s_stream_uri'],
                     's_tvg_id' => $data['s_tvg_id'],
