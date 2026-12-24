@@ -272,14 +272,15 @@ if (! class_exists('KPTV_Xtream_API')) {
         private function getLiveStreams(): void
         {
 
-            $category = $this->getCategoryFilter(self::TYPE_LIVE_ALL);
-            if ($category === false) {
+            $categories = $this->getCategories(self::TYPE_LIVE_ALL, true);
+            $categoryFilter = $this->getCategoryFilter($categories);
+            if ($categoryFilter === false) {
                 $this->sendSuccess([]);
                 return;
             }
 
             $results = $this->query('CALL ListXtreamLiveStreams(?, ?, ?)')
-                ->bind([$this->userId, $this->providerId, $category])
+                ->bind([$this->userId, $this->providerId, $categoryFilter])
                 ->many()
                 ->fetch();
 
@@ -289,7 +290,7 @@ if (! class_exists('KPTV_Xtream_API')) {
             }
 
             $streams = [];
-            $catMap = $this->buildCategoryMap(self::TYPE_LIVE_ALL);
+            $catMap = array_column($categories, null, 'category_key');
 
             foreach ($results as $row) {
                 // setup the stream logo
@@ -326,14 +327,15 @@ if (! class_exists('KPTV_Xtream_API')) {
          */
         private function getVodStreams(): void
         {
-            $category = $this->getCategoryFilter(self::TYPE_VOD);
-            if ($category === false) {
+            $categories = $this->getCategories(self::TYPE_VOD, true);
+            $categoryFilter = $this->getCategoryFilter($categories);
+            if ($categoryFilter === false) {
                 $this->sendSuccess([]);
                 return;
             }
 
             $results = $this->query('CALL ListXtreamVodStreams(?, ?, ?)')
-                ->bind([$this->userId, $this->providerId, $category])
+                ->bind([$this->userId, $this->providerId, $categoryFilter])
                 ->many()
                 ->fetch();
 
@@ -343,7 +345,7 @@ if (! class_exists('KPTV_Xtream_API')) {
             }
 
             $streams = [];
-            $catMap = $this->buildCategoryMap(self::TYPE_VOD);
+            $catMap = array_column($categories, null, 'category_key');
 
             foreach ($results as $row) {
                 $category = $catMap[$row->category_key] ?? null;
@@ -351,7 +353,7 @@ if (! class_exists('KPTV_Xtream_API')) {
 
                 $extension = $row->container_extension;
                 if (empty($extension)) {
-                    $extension = pathinfo(parse_url($row->direct_source, PHP_URL_PATH), PATHINFO_EXTENSION);
+                    $extension = pathinfo(parse_url($row->direct_source, PHP_URL_PATH) ?: '', PATHINFO_EXTENSION);
                     if (empty($extension)) {
                         $extension = 'mp4';
                     }
@@ -398,7 +400,7 @@ if (! class_exists('KPTV_Xtream_API')) {
 
             $extension = $result->container_extension;
             if (empty($extension)) {
-                $extension = pathinfo(parse_url($result->stream_url, PHP_URL_PATH), PATHINFO_EXTENSION);
+                $extension = pathinfo(parse_url($result->stream_url, PHP_URL_PATH) ?: '', PATHINFO_EXTENSION);
                 if (empty($extension)) {
                     $extension = 'mp4';
                 }
@@ -428,14 +430,15 @@ if (! class_exists('KPTV_Xtream_API')) {
         private function getSeries(): void
         {
 
-            $category = $this->getCategoryFilter(self::TYPE_SERIES);
-            if ($category === false) {
+            $categories = $this->getCategories(self::TYPE_SERIES, true);
+            $categoryFilter = $this->getCategoryFilter($categories);
+            if ($categoryFilter === false) {
                 $this->sendSuccess([]);
                 return;
             }
 
             $results = $this->query('CALL ListXtreamSeries(?, ?, ?)')
-                ->bind([$this->userId, $this->providerId, $category])
+                ->bind([$this->userId, $this->providerId, $categoryFilter])
                 ->many()
                 ->fetch();
 
@@ -445,7 +448,7 @@ if (! class_exists('KPTV_Xtream_API')) {
             }
 
             $series = [];
-            $catMap = $this->buildCategoryMap(self::TYPE_SERIES);
+            $catMap = array_column($categories, null, 'category_key');
 
             $idx = 1;
             foreach ($results as $row) {
@@ -561,7 +564,7 @@ if (! class_exists('KPTV_Xtream_API')) {
 
             ksort($seasons);
 
-            $catMap = $this->buildCategoryMap(self::TYPE_SERIES);
+            $catMap = array_column($this->getCategories(self::TYPE_SERIES, true), null, 'category_key');
             $category = $catMap[$result->category_key] ?? null;
             $catName = $category['category_name'] ?? $this->categoryName($result->category_name);
 
@@ -731,7 +734,7 @@ if (! class_exists('KPTV_Xtream_API')) {
         /**
          * Resolve the requested category without broadening an invalid filter.
          */
-        private function getCategoryFilter(int|array $streamType): string|false|null
+        private function getCategoryFilter(array $categories): string|false|null
         {
             $value = $_GET['category_id'] ?? $_POST['category_id'] ?? null;
             if ($value === null) {
@@ -743,23 +746,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                 return $id === 0 ? null : false;
             }
 
-            $categories = $this->getCategories($streamType);
             return $categories[$id - 1]['category_name'] ?? false;
-        }
-
-        /**
-         * Build the category map using the same collation keys as the listings
-         */
-        private function buildCategoryMap(int|array $streamType): array
-        {
-            $categories = $this->getCategories($streamType, true);
-            $map = [];
-
-            foreach ($categories as $cat) {
-                $map[$cat['category_key']] = $cat;
-            }
-
-            return $map;
         }
 
         /**
