@@ -185,7 +185,7 @@ Supported provider types:
 
 Go to: **Your Streams → Your Filters**
 
-Filters apply during sync (CLI). If a provider has filtering disabled, all its streams are processed.
+Filters apply to incoming catalog entries during sync. Existing streams keep their active state when a later filter excludes them. The missing-stream check uses the provider catalog before filters are applied. If a provider has filtering disabled, sync processes all of its incoming streams.
 
 ### 4) Sync streams from your providers (CLI)
 

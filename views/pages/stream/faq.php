@@ -253,11 +253,11 @@ KPTV::pull_header();
             <li>
                 <a class="uk-accordion-title" href="#">What are filters and how do they work?</a>
                 <div class="uk-accordion-content">
-                    <p>Filters help you automatically organize and exclude unwanted content from your streams. There are several filter types:</p>
+                    <p>Filters control which incoming streams sync processes. Streams already in your library keep their active state. There are several filter types:</p>
                     <ul class="uk-list uk-list-bullet">
                         <li><strong>Include Name (regex):</strong> Only include streams matching a pattern</li>
-                        <li><strong>Exclude Name:</strong> Remove streams with specific names</li>
-                        <li><strong>Exclude Name (regex):</strong> Remove streams matching a pattern</li>
+                        <li><strong>Exclude Name:</strong> Skip incoming streams that contain the specified text</li>
+                        <li><strong>Exclude Name (regex):</strong> Skip incoming streams with names matching a pattern</li>
                         <li><strong>Exclude Stream (regex):</strong> Filter by stream URL patterns</li>
                         <li><strong>Exclude Group (regex):</strong> Filter by group/category patterns</li>
                     </ul>
