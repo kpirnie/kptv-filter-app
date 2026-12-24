@@ -12,6 +12,8 @@ use InvalidArgumentException;
  */
 class KpDb
 {
+    private const MAX_BATCH_BYTES = 4 * 1024 * 1024;
+
     private Database $db;
     private string $tablePrefix;
     private int $chunkSize;
@@ -376,8 +378,23 @@ class KpDb
 
     public function insertProcedureRows(string $procedure, array $rows, int $batchSize): void
     {
-        foreach (array_chunk($rows, $batchSize) as $batch) {
-            $this->call_proc($procedure, [json_encode($batch, JSON_THROW_ON_ERROR)]);
+        $batch = [];
+        $bytes = 2; // JSON array brackets.
+        foreach ($rows as $row) {
+            $encoded = json_encode($row, JSON_THROW_ON_ERROR);
+            $rowBytes = strlen($encoded);
+            if ($batch && (count($batch) >= $batchSize || $bytes + $rowBytes + 1 > self::MAX_BATCH_BYTES)) {
+                $this->call_proc($procedure, ['[' . implode(',', $batch) . ']']);
+                $batch = [];
+                $bytes = 2;
+            }
+
+            $bytes += $rowBytes + ($batch ? 1 : 0);
+            $batch[] = $encoded;
+        }
+
+        if ($batch) {
+            $this->call_proc($procedure, ['[' . implode(',', $batch) . ']']);
         }
     }
 

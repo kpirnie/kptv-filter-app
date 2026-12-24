@@ -153,7 +153,7 @@ class SyncEngine
 
             if (count($tempRecords) >= 1000) {
                 if ($this->db->usesAppProcedures()) {
-                    $this->db->call_proc('InsertSyncStageRows', [json_encode($tempRecords, JSON_THROW_ON_ERROR)]);
+                    $this->db->insertProcedureRows('InsertSyncStageRows', $tempRecords, 1000);
                 } else {
                     $this->db->insert_many(
                         table: 'stream_temp',
@@ -169,7 +169,7 @@ class SyncEngine
 
         if (!empty($tempRecords)) {
             if ($this->db->usesAppProcedures()) {
-                $this->db->call_proc('InsertSyncStageRows', [json_encode($tempRecords, JSON_THROW_ON_ERROR)]);
+                $this->db->insertProcedureRows('InsertSyncStageRows', $tempRecords, 1000);
             } else {
                 $this->db->insert_many(
                     table: 'stream_temp',
