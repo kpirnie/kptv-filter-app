@@ -13,16 +13,30 @@ defined('KPTV_PATH') || die('Direct Access is not allowed!');
 // make sure we've got our namespaces...
 use \KPT\DataTables;
 
-// Handle stream type filter (passed from router)
+// Check the route before using it to scope the stream table.
 $type_filter = $which ?? 'live';
-$valid_types = ['live' => 0, 'vod' => 4, '247' => 5, 'series' => 10,];
-$type_value = $valid_types[$type_filter] ?? null;
-$other_type = ($type_filter == 'other') ? 1 : 0;
-
-// Handle the stream active filter (passed from router)
 $active_filter = $type ?? 'active';
-$valid_active = ['active' => 1, 'inactive' => 0];
-$active_value = $valid_active[$active_filter] ?? null;
+$valid_types = ['live' => 0, 'vod' => 4, '247' => 5, 'series' => 10, 'other' => null];
+$valid_active = ['active' => 1, 'inactive' => 0, 'all' => null];
+
+if (!is_string($type_filter) || !array_key_exists($type_filter, $valid_types)
+    || !is_string($active_filter) || !array_key_exists($active_filter, $valid_active)) {
+    http_response_code(404);
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+        header('Content-Type: application/json');
+        echo json_encode(['success' => false, 'message' => 'Stream page not found.']);
+    } else {
+        header('Content-Type: text/plain; charset=UTF-8');
+        echo 'Stream page not found.';
+    }
+    exit;
+}
+
+$type_value = $valid_types[$type_filter];
+$active_value = $valid_active[$active_filter];
+$other_type = $type_filter === 'other' ? 1 : 0;
+$heading = $other_type === 0 && isset($type) ? ucfirst($active_filter) . ' ' : '';
+$heading .= ($type_filter === '247' ? '24/7' : ucfirst($type_filter)) . ' Streams';
 
 // setup the user id
 $userId = \KPTV_User::get_current_user()->id;
@@ -82,7 +96,7 @@ $dt->table('kptv_streams s')
             'comparison' => '=', // =, !=, >, <, <>, <=, >=, LIKE, NOT LIKE, IN, NOT IN, REGEXP
             'value' => $type_value
         ],
-        ($other_type === 1) ? null : [
+        ($sourceActive === null) ? null : [
             'field' => 's_active',
             'comparison' => '=', // =, !=, >, <, <>, <=, >=, LIKE, NOT LIKE, IN, NOT IN, REGEXP
             'value' => $active_value,
@@ -197,7 +211,7 @@ if (is_string($action) && preg_replace('/[^a-zA-Z0-9_.-]/', '', trim($action)) =
 // pull in the header
 \KPTV::pull_header();
 ?>
-<h2 class="kptv-heading uk-heading-bullet"><?php echo (isset($type)) ? ucfirst($type) : ''; ?> <?php echo ucfirst($which); ?> Streams</h2>
+<h2 class="kptv-heading uk-heading-bullet"><?php echo htmlspecialchars($heading, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); ?></h2>
 <div class="">
     <?php
 
