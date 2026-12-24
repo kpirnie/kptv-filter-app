@@ -7,6 +7,8 @@ namespace Kptv\IptvSync;
 class CurlClient
 {
     private const MAX_REQUESTS = 2;
+    private const MAX_CATALOG_BYTES = 64 * 1024 * 1024;
+    private const MAX_EPISODE_RESPONSE_BYTES = 16 * 1024 * 1024;
 
     private int $cnxLimit;
     private int $maxRetries;
@@ -44,9 +46,9 @@ class CurlClient
         while (true) {
             $slot = $this->acquireRequestSlot(wait: true);
             try {
-                $ch = $this->buildHandle($url, $headers);
+                [$ch, $response] = $this->buildHandle($url, $headers, self::MAX_CATALOG_BYTES);
 
-                $body  = curl_exec($ch);
+                $completed = curl_exec($ch);
                 $errno = curl_errno($ch);
                 $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 curl_close($ch);
@@ -54,14 +56,18 @@ class CurlClient
                 fclose($slot);
             }
 
-            if ($body !== false && $errno === 0) {
-                // reject HTTP responses outside the successful range
-                if ($httpCode < 200 || $httpCode >= 300) {
+            if ($response->tooLarge) {
+                throw new \RuntimeException('Provider catalog exceeds the 64 MiB response limit');
+            }
+
+            if ($completed !== false && $errno === CURLE_OK) {
+                // reconciliation requires the complete response
+                if ($httpCode < 200 || $httpCode >= 300 || $httpCode === 206) {
                     throw new \RuntimeException(
                         "Unexpected HTTP status {$httpCode}"
                     );
                 }
-                return $body;
+                return $response->body;
             }
 
             $attempt++;
@@ -84,7 +90,7 @@ class CurlClient
      * Returns array keyed by the same keys as $urls.
      *
      * @param  array<int|string, string> $urls
-     * @return array<int|string, array{body: string, status: int, result: int}>
+     * @return array<int|string, array{body: string, status: int, result: int, too_large: bool}>
      */
     public function getMulti(array $urls, array $headers = []): array
     {
@@ -92,9 +98,10 @@ class CurlClient
         $pending = $urls;
         $active  = [];   // key => curl handle
         $slots   = [];   // key => request slot lock
+        $responses = []; // key => bounded response buffer
         $multi   = curl_multi_init();
 
-        $addNext = function () use (&$pending, &$active, &$slots, $multi, $headers): void {
+        $addNext = function () use (&$pending, &$active, &$slots, &$responses, $multi, $headers): void {
             while (count($active) < $this->cnxLimit && !empty($pending)) {
                 // Let active transfers make progress while another process has the remaining slot
                 $slot = $this->acquireRequestSlot(wait: empty($active));
@@ -106,7 +113,7 @@ class CurlClient
                 $slots[$key] = $slot;
                 $url = $pending[$key];
                 unset($pending[$key]);
-                $ch  = $this->buildHandle($url, $headers);
+                [$ch, $responses[$key]] = $this->buildHandle($url, $headers, self::MAX_EPISODE_RESPONSE_BYTES);
                 if (curl_multi_add_handle($multi, $ch) !== CURLM_OK) {
                     throw new \RuntimeException('Could not start provider request');
                 }
@@ -128,7 +135,8 @@ class CurlClient
                     $doneKey = array_search($done, $active, true);
 
                     $results[$doneKey] = [
-                        'body' => (string)curl_multi_getcontent($done),
+                        'body' => $info['result'] === CURLE_OK ? $responses[$doneKey]->body : '',
+                        'too_large' => $responses[$doneKey]->tooLarge,
                         'status' => curl_getinfo($done, CURLINFO_HTTP_CODE),
                         'result' => $info['result'],
                     ];
@@ -136,7 +144,7 @@ class CurlClient
                     curl_multi_remove_handle($multi, $done);
                     curl_close($done);
                     fclose($slots[$doneKey]);
-                    unset($active[$doneKey], $slots[$doneKey]);
+                    unset($active[$doneKey], $slots[$doneKey], $responses[$doneKey]);
 
                     $addNext();
                 }
@@ -189,12 +197,17 @@ class CurlClient
         return null;
     }
 
-    private function buildHandle(string $url, array $extraHeaders = []): \CurlHandle
+    /**
+     * @return array{\CurlHandle, object{body: string, tooLarge: bool}}
+     */
+    private function buildHandle(string $url, array $extraHeaders, int $maxBytes): array
     {
+        $response = (object)['body' => '', 'tooLarge' => false];
         $ch = curl_init();
         curl_setopt_array($ch, [
             CURLOPT_URL            => $url,
-            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_PROTOCOLS_STR  => 'http,https',
+            CURLOPT_REDIR_PROTOCOLS_STR => 'http,https',
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_MAXREDIRS      => 5,
             CURLOPT_CONNECTTIMEOUT => $this->connectTimeout,
@@ -202,7 +215,26 @@ class CurlClient
             CURLOPT_ENCODING       => '',
             CURLOPT_USERAGENT      => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
             CURLOPT_HTTPHEADER     => array_merge(self::$defaultHeaders, $extraHeaders),
+            CURLOPT_HEADERFUNCTION => static function (\CurlHandle $handle, string $line) use ($response): int {
+                if (str_starts_with($line, 'HTTP/')) {
+                    $response->body = '';
+                }
+                return strlen($line);
+            },
+            CURLOPT_WRITEFUNCTION  => static function (\CurlHandle $handle, string $chunk) use ($response, $maxBytes): int {
+                $length = strlen($chunk);
+                // Bound the decoded body even when the server omits Content-Length.
+                if (strlen($response->body) + $length > $maxBytes) {
+                    $response->tooLarge = true;
+                    $response->body = '';
+                    return 0;
+                }
+
+                $response->body .= $chunk;
+                return $length;
+            },
         ]);
-        return $ch;
+
+        return [$ch, $response];
     }
 }

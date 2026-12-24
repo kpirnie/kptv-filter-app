@@ -233,6 +233,8 @@ class XtremeCodesProvider extends BaseProvider
 
             if ($response === null) {
                 $error = 'No cURL response';
+            } elseif ($response['too_large']) {
+                $error = 'Episode response exceeds the 16 MiB response limit';
             } elseif ($response['result'] !== CURLE_OK) {
                 $code = $response['result'];
                 $error = "cURL {$code} - " . curl_strerror($code);
@@ -240,7 +242,7 @@ class XtremeCodesProvider extends BaseProvider
                 $status = $response['status'];
                 $body = $response['body'];
 
-                if ($status < 200 || $status >= 300) {
+                if ($status < 200 || $status >= 300 || $status === 206) {
                     $error = "Unexpected HTTP status {$status}";
                 } elseif ($body === '') {
                     $error = "HTTP {$status} - empty response";
