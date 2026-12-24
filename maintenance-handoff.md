@@ -32,6 +32,13 @@ The earlier incremental migrations live in Git history. The final incremental pr
 | Account and session behavior | dabd336 validates authentication cookies and uses generic sign-in errors, 8332c3f returns proper authentication failures for table and player requests, 84654c2 keeps SMTP transcripts out of responses, and 2b1bf61 expires stale account credentials. |
 | Exports, playback and guides | c131417 deduplicates XMLTV programme start times across time zones. 0920fbc preserves distinct playlist entries, f6b8474 keeps export credentials out of application route traces, 9166515 handles extensionless playlists, 2710c3e aligns Xtream category keys, and e63b535 uses configured server metadata and validates playback redirects. |
 
+## Latest source changes
+
+- Episode sync reuses successful refreshes for 24 hours when the provider omits a timestamp. The episode catalog uses smaller batches and reports individual failures while the remaining series continue.
+- Existing stream names and activity stay intact. New M3U rows retain the playlist title for display, and active rows moved to Other remain accessible in that view.
+- Xtream lists reuse a category snapshot for filtering and row labels. The limited guide gives priority to current and nearby programmes.
+- The dashboard excludes Other from the four normal active-category totals after refreshing GetOwnedStreamCounts and GetOwnedProviderStreamCounts from the consolidated routine file. These procedures keep the same PHP signatures.
+
 ## Remaining decisions and live checks
 
 - A live database review is needed before changing provider cost precision, adding foreign keys or uniqueness constraints, changing episode identity, or dropping indexes. The schema retains manual provider IDs and missing-stream sentinels. The owner confirmed that an already-active stream stays active when a later sync filter excludes it. The missing check continues to compare against the unfiltered provider catalog.

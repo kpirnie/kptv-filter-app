@@ -38,6 +38,7 @@ class GroupBackfill
                     continue;
                 }
 
+                KpDb::validateTextColumns(['s_tvg_group' => $group], ['s_tvg_group' => 1024]);
                 $key = $this->streamKey($stream);
                 if (!array_key_exists($key, $groups)) {
                     $groups[$key] = $group;
