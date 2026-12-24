@@ -432,14 +432,14 @@ if (! class_exists('KPTV_Static')) {
                         'series' => ['seriesstreamact' => self::bulk_activate_action($userId, 10, $streamActive)] + self::bulk_move_actions(10, $userId, $streamActive),
                         '247' => ['247streamact' => self::bulk_activate_action($userId, 5, $streamActive)] + self::bulk_move_actions(5, $userId, $streamActive),
                         'vod' => ['vodstreamact' => self::bulk_activate_action($userId, 4, $streamActive)] + self::bulk_move_actions(4, $userId, $streamActive),
-                        'other' => self::bulk_move_actions(99, $userId, 0),
+                        'other' => self::bulk_move_actions(99, $userId, null),
                     ],
                     'row' => [
                         'live' => self::row_move_actions(0, $userId, $streamActive),
                         'series' => self::row_move_actions(10, $userId, $streamActive),
                         '247' => self::row_move_actions(5, $userId, $streamActive),
                         'vod' => self::row_move_actions(4, $userId, $streamActive),
-                        'other' => self::row_move_actions(99, $userId, 0),
+                        'other' => self::row_move_actions(99, $userId, null),
                     ],
                     'form' => [
                         // general

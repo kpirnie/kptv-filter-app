@@ -47,7 +47,7 @@ $dt = new class ($dbconf) extends DataTables {
 };
 
 $sourceType = $other_type === 1 ? 99 : $type_value;
-$sourceActive = $other_type === 1 ? 0 : $active_value;
+$sourceActive = $other_type === 1 ? null : $active_value;
 $removeStreams = static function (array $ids, \KPT\Database $db) use ($userId, $sourceType, $sourceActive): int|false {
     $result = $db->query('CALL RemoveOwnedStreams(?, ?, ?, ?)')
         ->bind([$userId, json_encode(array_values($ids), JSON_THROW_ON_ERROR), $sourceType, $sourceActive])
@@ -82,10 +82,10 @@ $dt->table('kptv_streams s')
             'comparison' => '=', // =, !=, >, <, <>, <=, >=, LIKE, NOT LIKE, IN, NOT IN, REGEXP
             'value' => $type_value
         ],
-        [ // unless specified as OR, it should always be AND
+        ($other_type === 1) ? null : [
             'field' => 's_active',
             'comparison' => '=', // =, !=, >, <, <>, <=, >=, LIKE, NOT LIKE, IN, NOT IN, REGEXP
-            'value' => ($other_type === 1) ? 0 : $active_value,
+            'value' => $active_value,
             'pinned' => false,
         ],
         [ // unless specified as OR, it should always be AND
