@@ -1067,10 +1067,11 @@ CREATE PROCEDURE `UpdateSyncEpisode` (IN `p_user_id` BIGINT, IN `p_provider_id` 
 END$$
 
 DROP PROCEDURE IF EXISTS `UpdateSyncOriginalName`$$
-CREATE PROCEDURE `UpdateSyncOriginalName` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_name` VARCHAR(1024))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `UpdateSyncOriginalName` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_name` VARCHAR(1024), IN `p_previous_name` VARCHAR(1024))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE kptv_streams
     SET s_orig_name = p_name, s_updated = s_updated
-    WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg;
+    WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg
+        AND BINARY s_orig_name = BINARY p_previous_name;
     SELECT ROW_COUNT() AS affected;
 END$$
 
@@ -1083,10 +1084,11 @@ CREATE PROCEDURE `UpdateSyncSeriesTimestamp` (IN `p_user_id` BIGINT, IN `p_provi
 END$$
 
 DROP PROCEDURE IF EXISTS `UpdateSyncStreamUri`$$
-CREATE PROCEDURE `UpdateSyncStreamUri` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_uri` VARCHAR(2048), IN `p_extras` VARCHAR(2048))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
+CREATE PROCEDURE `UpdateSyncStreamUri` (IN `p_user_id` BIGINT, IN `p_provider_id` BIGINT, IN `p_id_arg` BIGINT, IN `p_uri` VARCHAR(2048), IN `p_extras` VARCHAR(2048), IN `p_previous_uri` VARCHAR(2048))  MODIFIES SQL DATA SQL SECURITY INVOKER BEGIN
     UPDATE kptv_streams
     SET s_stream_uri = p_uri, s_extras = p_extras, s_updated = s_updated
-    WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg;
+    WHERE u_id = p_user_id AND p_id = p_provider_id AND id = p_id_arg
+        AND BINARY s_stream_uri = BINARY p_previous_uri;
     SELECT ROW_COUNT() AS affected;
 END$$
 

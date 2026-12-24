@@ -326,7 +326,7 @@ class SyncEngine
                 $processed[$existing['id']] = true;
                 $seriesId = $typeKey === 10 ? (string)($temp['s_extras'] ?? '') : '';
                 if (ctype_digit($seriesId) && !ctype_digit((string)($existing['s_extras'] ?? ''))) {
-                    $uriUpdates[] = [$existing['id'], $uri, $seriesId];
+                    $uriUpdates[] = [$existing['id'], $uri, $seriesId, $existing['s_stream_uri']];
                 } elseif (
                     $typeKey === 5
                     && (int)$existing['s_other'] === 0
@@ -374,10 +374,10 @@ class SyncEngine
                 $existing = $existingSeries[$seriesId] ?? null;
                 if ($existing !== null && !isset($processed[$existing['id']])) {
                     if ($existing['s_stream_uri'] !== $temp['s_stream_uri']) {
-                        $uriUpdates[] = [$existing['id'], $temp['s_stream_uri'], $seriesId];
+                        $uriUpdates[] = [$existing['id'], $temp['s_stream_uri'], $seriesId, $existing['s_stream_uri']];
                     }
                     if ($existing['s_orig_name'] !== $name) {
-                        $nameUpdates[] = [$existing['id'], $name];
+                        $nameUpdates[] = [$existing['id'], $name, $existing['s_orig_name']];
                     }
                     $processed[$existing['id']] = true;
                     continue;
@@ -395,9 +395,9 @@ class SyncEngine
 
                 if (count($candidates) === 1) {
                     $existing = $candidates[0];
-                    $uriUpdates[] = [$existing['id'], $temp['s_stream_uri'], $temp['s_extras']];
+                    $uriUpdates[] = [$existing['id'], $temp['s_stream_uri'], $temp['s_extras'], $existing['s_stream_uri']];
                     if ($existing['s_orig_name'] !== $name) {
-                        $nameUpdates[] = [$existing['id'], $name];
+                        $nameUpdates[] = [$existing['id'], $name, $existing['s_orig_name']];
                     }
                     $processed[$existing['id']] = true;
                     continue;
@@ -424,9 +424,9 @@ class SyncEngine
                 $storedSeriesId = (string)($existing[0]['s_extras'] ?? '');
                 if (!isset($processed[$streamId])
                     && ($seriesId === '' || !ctype_digit($storedSeriesId) || $storedSeriesId === $seriesId)) {
-                    $nameUpdates[] = [$streamId, $temp['s_orig_name']];
+                    $nameUpdates[] = [$streamId, $temp['s_orig_name'], $existing[0]['s_orig_name']];
                     if ($seriesId !== '' && $storedSeriesId !== $seriesId) {
-                        $uriUpdates[] = [$streamId, $uri, $seriesId];
+                        $uriUpdates[] = [$streamId, $uri, $seriesId, $uri];
                     }
                     $processed[$streamId] = true;
                     continue;
@@ -450,12 +450,14 @@ class SyncEngine
         if (!empty($uriUpdates)) {
             echo "Updating stream URIs...\n";
             $updateCount = 0;
-            foreach ($uriUpdates as [$streamId, $uri, $extras]) {
+            foreach ($uriUpdates as [$streamId, $uri, $extras, $previousUri]) {
                 $changed = $this->db->usesAppProcedures()
-                    ? $this->db->callAffectedProcedure('UpdateSyncStreamUri', [$userId, $providerId, $streamId, $uri, $extras])
+                    ? $this->db->callAffectedProcedure('UpdateSyncStreamUri', [$userId, $providerId, $streamId, $uri, $extras, $previousUri])
                     : $this->db->updateStreamFields($userId, $providerId, $streamId, [
                         's_stream_uri' => $uri,
                         's_extras' => $extras,
+                    ], [
+                        new WhereClause('HEX(s_stream_uri)', strtoupper(bin2hex($previousUri)), ComparisonOperator::EQ),
                     ]);
                 if ($changed) {
                     $updatedIds[$streamId] = true;
@@ -465,17 +467,19 @@ class SyncEngine
                     echo sprintf("  Updated %s streams...\n", number_format($updateCount));
                 }
             }
-            echo sprintf("Updated %s stream URIs\n", number_format(count($uriUpdates)));
+            echo sprintf("Updated %s stream URIs\n", number_format($updateCount));
         }
 
         // Batch name updates
         if (!empty($nameUpdates)) {
             echo "Updating stream names...\n";
             $updateCount = 0;
-            foreach ($nameUpdates as [$streamId, $name]) {
+            foreach ($nameUpdates as [$streamId, $name, $previousName]) {
                 $changed = $this->db->usesAppProcedures()
-                    ? $this->db->callAffectedProcedure('UpdateSyncOriginalName', [$userId, $providerId, $streamId, $name])
-                    : $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_orig_name' => $name]);
+                    ? $this->db->callAffectedProcedure('UpdateSyncOriginalName', [$userId, $providerId, $streamId, $name, $previousName])
+                    : $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_orig_name' => $name], [
+                        new WhereClause('HEX(s_orig_name)', strtoupper(bin2hex($previousName)), ComparisonOperator::EQ),
+                    ]);
                 if ($changed) {
                     $updatedIds[$streamId] = true;
                 }
@@ -484,7 +488,7 @@ class SyncEngine
                     echo sprintf("  Updated %s streams...\n", number_format($updateCount));
                 }
             }
-            echo sprintf("Updated %s stream names\n", number_format(count($nameUpdates)));
+            echo sprintf("Updated %s stream names\n", number_format($updateCount));
         }
 
         if ($typeUpdates) {
