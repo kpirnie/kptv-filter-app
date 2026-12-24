@@ -298,6 +298,37 @@ CREATE PROCEDURE `GetOrIssueExportToken` (IN `p_user_id` BIGINT, IN `p_token` VA
     WHERE `id` = `p_user_id` AND `u_active` = 1;
 END$$
 
+DROP PROCEDURE IF EXISTS `GetOwnedFilterForUpdate`$$
+CREATE PROCEDURE `GetOwnedFilterForUpdate` (IN p_user_id BIGINT, IN p_filter_id BIGINT)
+READS SQL DATA SQL SECURITY INVOKER
+SELECT sf_type_id, sf_filter, sf_active
+FROM kptv_stream_filters
+WHERE u_id = p_user_id AND id = p_filter_id
+FOR UPDATE$$
+
+DROP PROCEDURE IF EXISTS `SaveOwnedStreamFilter`$$
+CREATE PROCEDURE `SaveOwnedStreamFilter` (
+    IN p_user_id BIGINT, IN p_filter_id BIGINT, IN p_type TINYINT, IN p_pattern VARCHAR(1024), IN p_active BOOLEAN
+)
+MODIFIES SQL DATA SQL SECURITY INVOKER
+BEGIN
+    IF p_user_id IS NULL OR p_type IS NULL OR p_type NOT IN (0, 1, 2, 3, 4)
+        OR p_pattern IS NULL OR p_active IS NULL OR p_active NOT IN (0, 1) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid stream filter';
+    END IF;
+
+    IF p_filter_id IS NULL THEN
+        INSERT INTO kptv_stream_filters (u_id, sf_type_id, sf_filter, sf_active)
+        VALUES (p_user_id, p_type, p_pattern, p_active);
+        SELECT LAST_INSERT_ID() AS id;
+    ELSE
+        UPDATE kptv_stream_filters
+        SET sf_type_id = p_type, sf_filter = p_pattern, sf_active = p_active
+        WHERE u_id = p_user_id AND id = p_filter_id;
+        SELECT p_filter_id AS id;
+    END IF;
+END$$
+
 DROP PROCEDURE IF EXISTS `GetOwnedProviderId`$$
 CREATE PROCEDURE `GetOwnedProviderId` (IN `p_provider_id` BIGINT, IN `p_user_id` BIGINT)  READS SQL DATA SQL SECURITY INVOKER SELECT `id`
 FROM `kptv_stream_providers`

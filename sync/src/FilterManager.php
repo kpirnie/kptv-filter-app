@@ -57,7 +57,7 @@ class FilterManager
             }
 
             if (in_array($type, [0, 2, 3, 4], true)) {
-                $validation = $this->validatePattern($pattern);
+                $validation = self::validatePattern($pattern);
                 if (!$validation['valid']) {
                     $this->regexErrorCount++;
                     throw new \RuntimeException("Invalid regex in filter {$filter['id']}: {$validation['error']}");
@@ -172,7 +172,7 @@ class FilterManager
             return $this->regexCache[$pattern][$subject];
         }
 
-        $result = @preg_match($this->wrapPattern($pattern), $subject);
+        $result = @preg_match(self::wrapPattern($pattern), $subject);
         if ($result === false) {
             $this->regexErrorCount++;
             throw new \RuntimeException("Regex error in filter {$filterId}: " . preg_last_error_msg());
@@ -187,7 +187,7 @@ class FilterManager
      * @param string $pattern The regex pattern
      * @return string Pattern with delimiters and case-insensitive flag
      */
-    private function wrapPattern(string $pattern): string
+    private static function wrapPattern(string $pattern): string
     {
         $pattern = trim($pattern);
 
@@ -236,14 +236,14 @@ class FilterManager
      * @param string $pattern The pattern to validate
      * @return array ['valid' => bool, 'error' => string|null]
      */
-    public function validatePattern(string $pattern): array
+    public static function validatePattern(string $pattern): array
     {
         if (trim($pattern) === '') {
             return ['valid' => false, 'error' => 'Empty regex pattern'];
         }
 
         try {
-            $result = @preg_match($this->wrapPattern($pattern), '');
+            $result = @preg_match(self::wrapPattern($pattern), '');
 
             if ($result === false) {
                 return [

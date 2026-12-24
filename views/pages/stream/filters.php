@@ -62,6 +62,101 @@ $dt->table('kptv_stream_filters')
     ->addForm('Add a Filter', $formFields, class: 'uk-grid-small uk-grid')
     ->editForm('Update a Filter', $formFields, class: 'uk-grid-small uk-grid');
 
+// Validate the complete rule before saving changes from either form.
+$action = $_POST['action'] ?? $_GET['action'] ?? null;
+$action = is_string($action) ? preg_replace('/[^a-zA-Z0-9_.-]/', '', trim($action)) : null;
+if (in_array($action, ['add_record', 'edit_record', 'inline_edit'], true)) {
+    header('Content-Type: application/json');
+    $token = $_SERVER['HTTP_X_KPT_DATATABLES_TOKEN'] ?? $_POST['_token'] ?? '';
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !is_string($token) || !hash_equals($dt->getCsrfToken(), $token)) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'Invalid or missing security token']);
+        exit;
+    }
+
+    $fields = [];
+    foreach (['sf_type_id', 'sf_filter', 'sf_active'] as $field) {
+        if (array_key_exists($field, $_POST)) {
+            $fields[$field] = $_POST[$field];
+        }
+    }
+    if ($action === 'inline_edit') {
+        $field = is_string($_POST['field'] ?? null) ? trim($_POST['field']) : '';
+        $fields = in_array($field, ['sf_type_id', 'sf_filter', 'sf_active'], true)
+            ? [$field => $_POST['value'] ?? null]
+            : [];
+    }
+    $id = $action === 'add_record' ? null : filter_var($_POST['id'] ?? null, FILTER_VALIDATE_INT, [
+        'options' => ['min_range' => 1],
+    ]);
+    if ($id === false || !$fields) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Invalid filter edit.']);
+        exit;
+    }
+
+    $db = $dt->getDatabase();
+    $transaction = false;
+    try {
+        if ($id !== null) {
+            $transaction = $db->transaction();
+            if (!$transaction) {
+                throw new \RuntimeException('Could not start filter update');
+            }
+            $previous = $db->query('CALL GetOwnedFilterForUpdate(?, ?)')
+                ->bind([$userId, $id])
+                ->single()
+                ->fetch();
+            if (!$previous) {
+                throw new \InvalidArgumentException('Filter not found.');
+            }
+            $fields += (array)$previous;
+        }
+
+        $type = filter_var($fields['sf_type_id'] ?? 0, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 4]]);
+        $active = filter_var($fields['sf_active'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 1]]);
+        $pattern = $fields['sf_filter'] ?? null;
+        if ($type === false || $active === false || !is_string($pattern) || mb_strlen($pattern, 'UTF-8') > 1024) {
+            throw new \InvalidArgumentException('Enter a valid filter type, status, and pattern.');
+        }
+
+        $pattern = trim($pattern);
+        if ($active === 1 && $pattern === '') {
+            throw new \InvalidArgumentException('An active filter needs a pattern.');
+        }
+        if ($active === 1 && $type !== 1) {
+            $validation = \Kptv\IptvSync\FilterManager::validatePattern($pattern);
+            if (!$validation['valid']) {
+                throw new \InvalidArgumentException('Invalid regular expression. ' . $validation['error']);
+            }
+        }
+
+        $result = $db->query('CALL SaveOwnedStreamFilter(?, ?, ?, ?, ?)')
+            ->bind([$userId, $id, $type, $pattern, $active])
+            ->single()
+            ->fetch();
+        if (!$result || ($transaction && !$db->commit())) {
+            throw new \RuntimeException('Could not save filter');
+        }
+
+        echo json_encode([
+            'success' => true,
+            'message' => $id === null ? 'Record added successfully' : 'Record updated successfully',
+            'id' => $result->id,
+        ]);
+    } catch (\Throwable $error) {
+        if ($transaction) {
+            $db->rollback();
+        }
+        http_response_code($error instanceof \InvalidArgumentException ? 400 : 500);
+        echo json_encode([
+            'success' => false,
+            'message' => $error instanceof \InvalidArgumentException ? $error->getMessage() : 'Could not save filter.',
+        ]);
+    }
+    exit;
+}
+
 // Handle AJAX requests (before any HTML output)
 \KPTV::handleDataTableAjax($dt);
 
