@@ -13,15 +13,10 @@ if (php_sapi_name() !== 'cli') {
 // Set up the application path
 $appPath = dirname(__FILE__, 2) . '/';
 
-// Define KPTV_PATH for the main application
-if (!defined('KPTV_PATH')) {
-    define('KPTV_PATH', $appPath . '/');
-}
+defined('KPTV_PATH') || define('KPTV_PATH', $appPath);
 
-// Include the main application's autoloader
-require_once $appPath . '/vendor/autoload.php';
+require_once $appPath . 'vendor/autoload.php';
 
-// Use the main app's KPT class for configuration
 use Kptv\IptvSync\KpDb;
 use Kptv\IptvSync\ProviderManager;
 use Kptv\IptvSync\SyncEngine;
@@ -42,38 +37,7 @@ class IptvSyncApp
 
     public function __construct(array $ignoreFields = [], bool $checkAll = false, bool $force = false)
     {
-        // Get database configuration from main app config file directly
-        // to avoid any caching issues
-        $configPath = KPTV_PATH . 'config.json';
-
-        if (!file_exists($configPath)) {
-            throw new RuntimeException('Configuration file not found: ' . $configPath);
-        }
-
-        $config = json_decode(file_get_contents($configPath));
-
-        if (!$config || !isset($config->database)) {
-            throw new RuntimeException('Database configuration not found in application config');
-        }
-
-        $dbConfig = $config->database;
-
-        $driver = $dbConfig->driver ?? 'sqlite';
-        $database = $driver === 'sqlite'
-            ? ($dbConfig->sqlite_path ?? $dbConfig->path ?? KPTV_PATH . 'database.sqlite')
-            : ($dbConfig->schema ?? '');
-
-        $this->db = new KpDb(
-            normalizedDriver: $driver,
-            host: $dbConfig->server ?? '',
-            port: (int) ($dbConfig->port ?? 0),
-            database: $database,
-            user: $dbConfig->username ?? '',
-            password: $dbConfig->password ?? '',
-            table_prefix: $dbConfig->tbl_prefix ?? 'kptv_',
-            pool_size: 10,
-            chunk_size: 1000
-        );
+        $this->db = KpDb::fromAppConfig();
 
         $this->providerManager = new ProviderManager($this->db);
         $this->syncEngine = new SyncEngine($this->db, []);

@@ -19,14 +19,16 @@ class KpDb
 
     public function __construct(
         string $normalizedDriver,
-        string $host,
-        int $port,
+        ?string $host,
+        ?int $port,
         string $database,
         string $user,
         string $password,
         string $table_prefix = '',
         int $pool_size = 10,
-        int $chunk_size = 1000
+        int $chunk_size = 1000,
+        ?string $charset = null,
+        ?string $collation = null
     ) {
         $this->tablePrefix = $table_prefix;
         $this->chunkSize = $chunk_size;
@@ -39,8 +41,8 @@ class KpDb
             'schema' => $database,
             'username' => $user,
             'password' => $password,
-            'charset' => 'utf8mb4',
-            'collation' => 'utf8mb4_unicode_ci'
+            'charset' => $charset,
+            'collation' => $collation
         ];
 
         if ($normalizedDriver === 'sqlite') {
@@ -70,33 +72,18 @@ class KpDb
      */
     public static function fromAppConfig(): self
     {
-        // Ensure KPTV_PATH is defined and autoloader is loaded
-        $appPath = dirname(__DIR__, 2);
-
-        if (!defined('KPTV_PATH')) {
-            define('KPTV_PATH', $appPath . '/');
-        }
-
-        require_once $appPath . '/vendor/autoload.php';
-
-        $dbConfig = \KPTV::get_setting('database');
-
-        if (!$dbConfig) {
-            throw new \RuntimeException('Database configuration not found');
-        }
+        $config = Config::load();
 
         return new self(
-            normalizedDriver: $dbConfig->driver ?? 'sqlite',
-            host: $dbConfig->server ?? '',
-            port: (int) ($dbConfig->port ?? 0),
-            database: ($dbConfig->driver ?? 'sqlite') === 'sqlite'
-                ? ($dbConfig->sqlite_path ?? $dbConfig->path ?? KPTV_PATH . 'database.sqlite')
-                : ($dbConfig->schema ?? ''),
-            user: $dbConfig->username ?? '',
-            password: $dbConfig->password ?? '',
-            table_prefix: $dbConfig->tbl_prefix ?? 'kptv_',
-            pool_size: 10,
-            chunk_size: 1000
+            normalizedDriver: $config->dbdriver,
+            host: $config->dbserver,
+            port: $config->dbport,
+            database: $config->dbdriver === 'sqlite' ? $config->dbpath : $config->dbschema,
+            user: $config->dbuser,
+            password: $config->dbpassword,
+            table_prefix: $config->dbTblprefix,
+            charset: $config->dbcharset,
+            collation: $config->dbcollation
         );
     }
 
