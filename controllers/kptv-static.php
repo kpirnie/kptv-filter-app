@@ -1229,40 +1229,16 @@ if (! class_exists('KPTV_Static')) {
          * @author Kevin Pirnie <me@kpirnie.com>
          * @package KP Library
          * 
-         * @return string A formatted cache key based on the uri the user browsed
+         * @return string A cache prefix scoped to the application and its configuration
          * 
          **/
         public static function get_cache_prefix(): string
         {
+            $applicationPath = realpath(KPTV_PATH) ?: KPTV_PATH;
+            $configPath = defined('KPTV_CONFIG_PATH') ? KPTV_CONFIG_PATH : '';
+            $scope = $applicationPath . "\0" . $configPath;
 
-            // set the uri
-            $uri = \KPT\Http::getUserUri();
-
-            // Remove protocol and www prefix
-            $clean_uri = preg_replace('/^(https?:\/\/)?(www\.)?/', '', $uri);
-
-            // Remove trailing slashes and paths
-            $clean_uri = preg_replace('/\/.*$/', '', $clean_uri);
-
-            // replace non-alphanumeric with underscores
-            $clean_uri = preg_replace('/[^a-zA-Z0-9]/', '_', $clean_uri);
-
-            // Remove consecutive underscores
-            $clean_uri = preg_replace('/_+/', '_', $clean_uri);
-
-            // Trim underscores from ends
-            $clean_uri = trim($clean_uri, '_');
-
-            // Ensure it starts with a letter (some cache backends require this)
-            if (! preg_match('/^[A-Za-z]/', $clean_uri)) {
-                $clean_uri = 'S_' . $clean_uri;
-            }
-
-            // Limit length for cache key compatibility
-            $clean_uri = substr($clean_uri, 0, 20);
-
-            // Always end with colon separator
-            return $clean_uri . ':';
+            return 'kptv_' . substr(hash('sha256', $scope), 0, 16) . ':';
         }
 
         /** 
