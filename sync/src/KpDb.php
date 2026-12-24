@@ -16,6 +16,7 @@ class KpDb
     private string $tablePrefix;
     private int $chunkSize;
     private string $driver;
+    private string $schema;
 
     public function __construct(
         string $normalizedDriver,
@@ -33,6 +34,7 @@ class KpDb
         $this->tablePrefix = $table_prefix;
         $this->chunkSize = $chunk_size;
         $this->driver = $normalizedDriver;
+        $this->schema = $database;
 
         $settings = (object) [
             'driver' => $normalizedDriver,
@@ -399,6 +401,40 @@ class KpDb
                 return null;
             }
             throw $e;
+        }
+    }
+
+    /**
+     * Keep fetch and reconciliation together when separate CLI runs share this database.
+     */
+    public function withProviderSyncLock(int $userId, int $providerId, callable $work): mixed
+    {
+        if ($this->driver !== 'mysql') {
+            return $work();
+        }
+
+        $scope = json_encode([$this->schema, $this->tablePrefix, $userId, $providerId], JSON_THROW_ON_ERROR);
+        $lock = 'kptv:' . substr(hash('sha256', $scope), 0, 59);
+        $result = $this->db->query('SELECT GET_LOCK(?, 0) AS acquired')
+            ->bind([$lock])
+            ->asArray()
+            ->single()
+            ->fetch();
+        if ((int)($result['acquired'] ?? 0) !== 1) {
+            throw new \RuntimeException('Could not lock provider. Another job may already be running.');
+        }
+
+        try {
+            return $work();
+        } finally {
+            try {
+                $this->db->query('SELECT RELEASE_LOCK(?)')
+                    ->bind([$lock])
+                    ->single()
+                    ->fetch();
+            } catch (\Throwable) {
+                \KPT\Logger::error('Could not release the provider run lock', ['provider_id' => $providerId]);
+            }
         }
     }
 

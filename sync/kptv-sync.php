@@ -61,26 +61,37 @@ class IptvSyncApp
 
         foreach ($providers as $provider) {
             echo "Syncing provider {$provider['id']} - {$provider['sp_name']}\n";
-            $providerFailed = false;
+            try {
+                $this->db->withProviderSyncLock(
+                    (int)$provider['u_id'],
+                    (int)$provider['id'],
+                    function () use ($provider, $batches, &$totalSynced, &$totalErrors): void {
+                        $providerFailed = false;
 
-            foreach ($batches as $type => $label) {
-                try {
-                    echo "Syncing {$label} streams...\n";
-                    $totalSynced += $this->syncEngine->syncProvider($provider, $type);
-                } catch (\Exception $e) {
-                    $providerFailed = true;
-                    $totalErrors++;
-                    echo "Error syncing {$label} for provider {$provider['id']}: {$e->getMessage()}\n";
-                }
-            }
+                        foreach ($batches as $type => $label) {
+                            try {
+                                echo "Syncing {$label} streams...\n";
+                                $totalSynced += $this->syncEngine->syncProvider($provider, $type);
+                            } catch (\Exception $e) {
+                                $providerFailed = true;
+                                $totalErrors++;
+                                echo "Error syncing {$label} for provider {$provider['id']}: {$e->getMessage()}\n";
+                            }
+                        }
 
-            if (!$providerFailed) {
-                try {
-                    $this->providerManager->updateLastSynced((int)$provider['u_id'], (int)$provider['id']);
-                } catch (\Exception $e) {
-                    $totalErrors++;
-                    echo "Could not record last sync for provider {$provider['id']}: {$e->getMessage()}\n";
-                }
+                        if (!$providerFailed) {
+                            try {
+                                $this->providerManager->updateLastSynced((int)$provider['u_id'], (int)$provider['id']);
+                            } catch (\Exception $e) {
+                                $totalErrors++;
+                                echo "Could not record last sync for provider {$provider['id']}: {$e->getMessage()}\n";
+                            }
+                        }
+                    }
+                );
+            } catch (\Exception $e) {
+                $totalErrors++;
+                echo "Could not sync provider {$provider['id']}: {$e->getMessage()}\n";
             }
 
             // Force garbage collection at the end of each iteration
@@ -112,7 +123,11 @@ class IptvSyncApp
         foreach ($providers as $provider) {
             try {
                 echo "Syncing episodes for provider {$provider['id']} - {$provider['sp_name']}\n";
-                $result = $this->episodeSync->syncProvider($provider);
+                $result = $this->db->withProviderSyncLock(
+                    (int)$provider['u_id'],
+                    (int)$provider['id'],
+                    fn (): array => $this->episodeSync->syncProvider($provider)
+                );
                 $totalEpisodes += $result['episodes'];
                 $totalErrors += $result['errors'];
             } catch (\Exception $e) {
@@ -148,7 +163,11 @@ class IptvSyncApp
         foreach ($providers as $provider) {
             try {
                 echo "Backfilling groups for provider {$provider['id']} - {$provider['sp_name']}\n";
-                $totalUpdated += $this->groupBackfill->backfillProvider($provider, $skipVod);
+                $totalUpdated += $this->db->withProviderSyncLock(
+                    (int)$provider['u_id'],
+                    (int)$provider['id'],
+                    fn (): int => $this->groupBackfill->backfillProvider($provider, $skipVod)
+                );
             } catch (\Exception $e) {
                 $totalErrors++;
                 echo "Error backfilling provider {$provider['id']}: {$e->getMessage()}\n";
@@ -183,7 +202,11 @@ class IptvSyncApp
         foreach ($providers as $provider) {
             try {
                 echo "Checking provider {$provider['id']} - {$provider['sp_name']}\n";
-                $missing = $this->missingChecker->checkProvider($provider);
+                $missing = $this->db->withProviderSyncLock(
+                    (int)$provider['u_id'],
+                    (int)$provider['id'],
+                    fn (): int => $this->missingChecker->checkProvider($provider)
+                );
                 $totalMissing += $missing;
                 echo sprintf("Found %s missing streams\n", number_format($missing));
             } catch (\Exception $e) {
