@@ -99,7 +99,7 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                     return;
                 }
 
-                $ownedProvider = $this->query('SELECT id FROM kptv_stream_providers WHERE id = ? AND u_id = ?')
+                $ownedProvider = $this->query('CALL GetOwnedProviderId(?, ?)')
                     ->bind([$provider, $userId])
                     ->single()
                     ->fetch();

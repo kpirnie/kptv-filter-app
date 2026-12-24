@@ -107,7 +107,7 @@ class KPTV_Proxy
         }
 
         $db = new \KPT\Database(KPTV::get_setting('database'));
-        $providers = $db->query('SELECT sp_domain FROM kptv_stream_providers WHERE u_id = ?')
+        $providers = $db->query('CALL ListOwnedProviderOrigins(?)')
             ->bind([$userId])
             ->many()
             ->fetch();

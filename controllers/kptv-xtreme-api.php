@@ -130,7 +130,7 @@ if (! class_exists('KPTV_Xtream_API')) {
 
             $this->userId = (int)$result->id;
             if ($this->providerId > 0) {
-                $provider = $this->query('SELECT id FROM kptv_stream_providers WHERE id = ? AND u_id = ?')
+                $provider = $this->query('CALL GetOwnedProviderId(?, ?)')
                     ->bind([$this->providerId, $this->userId])
                     ->single()
                     ->fetch();
