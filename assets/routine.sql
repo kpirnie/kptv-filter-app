@@ -391,7 +391,8 @@ a.id as stream_id,
 a.p_id,
 a.s_name as name,
 COALESCE(NULLIF(a.s_tvg_logo, ''), 'https://cdn.kevp.us/tv/kptv-icon.svg') as cover,
-a.s_tvg_group as category_name
+a.s_tvg_group as category_name,
+HEX(WEIGHT_STRING(COALESCE(NULLIF(RTRIM(a.s_tvg_group), ''), 'Uncategorized') COLLATE utf8mb4_general_ci)) AS category_key
 FROM kptv_streams a
 WHERE a.id = p_stream_id AND a.u_id = p_user_id AND a.s_active = 1 AND a.s_other = 0 AND a.s_type_id = 10
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)$$
@@ -636,10 +637,12 @@ CREATE PROCEDURE `ListXtreamCategories` (
     IN p_user_id BIGINT, IN p_provider_id BIGINT, IN p_types JSON
 )
 READS SQL DATA SQL SECURITY INVOKER
-SELECT DISTINCT s_tvg_group AS category_name
+SELECT MIN(BINARY COALESCE(NULLIF(RTRIM(s_tvg_group), ''), 'Uncategorized')) AS category_name,
+    HEX(WEIGHT_STRING(COALESCE(NULLIF(RTRIM(s_tvg_group), ''), 'Uncategorized') COLLATE utf8mb4_general_ci)) AS category_key
 FROM kptv_streams
 WHERE u_id = p_user_id AND s_active = 1 AND s_other = 0 AND (p_provider_id IS NULL OR p_id = p_provider_id)
     AND s_type_id IN (SELECT stream_type FROM JSON_TABLE(p_types, '$[*]' COLUMNS (stream_type TINYINT PATH '$')) AS types)
+GROUP BY category_key
 ORDER BY category_name$$
 
 DROP PROCEDURE IF EXISTS `ListXtreamLiveStreams`$$
@@ -652,13 +655,14 @@ a.s_stream_uri as direct_source,
 a.s_tvg_id as epg_channel_id,
 COALESCE(NULLIF(a.s_tvg_logo, ''), 'https://cdn.kevp.us/tv/kptv-icon.svg') as stream_icon,
 a.s_tvg_group as category_name,
+HEX(WEIGHT_STRING(COALESCE(NULLIF(RTRIM(a.s_tvg_group), ''), 'Uncategorized') COLLATE utf8mb4_general_ci)) AS category_key,
 b.sp_priority as stream_type,
 a.s_extras as custom_sid
 FROM kptv_streams a
 LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id AND b.u_id = a.u_id
 WHERE a.u_id = p_user_id AND a.s_active = 1 AND a.s_other = 0 AND a.s_type_id IN (0, 5)
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)
-    AND (p_category IS NULL OR COALESCE(NULLIF(a.s_tvg_group, ''), 'Uncategorized') = p_category)
+    AND (p_category IS NULL OR COALESCE(NULLIF(RTRIM(a.s_tvg_group), ''), 'Uncategorized') = p_category)
 ORDER BY b.sp_priority, a.s_name ASC$$
 
 DROP PROCEDURE IF EXISTS `ListXtreamSeries`$$
@@ -671,12 +675,13 @@ a.s_stream_uri as direct_source,
 COALESCE(NULLIF(a.s_tvg_logo, ''), 'https://cdn.kevp.us/tv/kptv-icon.svg') as cover,
 a.s_series_modified as last_modified,
 a.s_tvg_group as category_name,
+HEX(WEIGHT_STRING(COALESCE(NULLIF(RTRIM(a.s_tvg_group), ''), 'Uncategorized') COLLATE utf8mb4_general_ci)) AS category_key,
 b.sp_priority as stream_type
 FROM kptv_streams a
 LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id AND b.u_id = a.u_id
 WHERE a.u_id = p_user_id AND a.s_active = 1 AND a.s_other = 0 AND a.s_type_id = 10
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)
-    AND (p_category IS NULL OR COALESCE(NULLIF(a.s_tvg_group, ''), 'Uncategorized') = p_category)
+    AND (p_category IS NULL OR COALESCE(NULLIF(RTRIM(a.s_tvg_group), ''), 'Uncategorized') = p_category)
 ORDER BY b.sp_priority, a.s_name ASC$$
 
 DROP PROCEDURE IF EXISTS `ListXtreamSeriesEpisodes`$$
@@ -712,13 +717,14 @@ UNIX_TIMESTAMP(a.s_created) AS added,
 a.s_stream_uri as direct_source,
 COALESCE(NULLIF(a.s_tvg_logo, ''), 'https://cdn.kevp.us/tv/kptv-icon.svg') as stream_icon,
 a.s_tvg_group as category_name,
+HEX(WEIGHT_STRING(COALESCE(NULLIF(RTRIM(a.s_tvg_group), ''), 'Uncategorized') COLLATE utf8mb4_general_ci)) AS category_key,
 b.sp_priority as stream_type,
 a.s_extras as container_extension
 FROM kptv_streams a
 LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id AND b.u_id = a.u_id
 WHERE a.u_id = p_user_id AND a.s_active = 1 AND a.s_other = 0 AND a.s_type_id = 4
     AND (p_provider_id IS NULL OR a.p_id = p_provider_id)
-    AND (p_category IS NULL OR COALESCE(NULLIF(a.s_tvg_group, ''), 'Uncategorized') = p_category)
+    AND (p_category IS NULL OR COALESCE(NULLIF(RTRIM(a.s_tvg_group), ''), 'Uncategorized') = p_category)
 ORDER BY b.sp_priority, a.s_name ASC$$
 
 DROP PROCEDURE IF EXISTS `ListXtreamXmltvChannels`$$
