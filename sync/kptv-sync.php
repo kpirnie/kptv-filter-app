@@ -89,7 +89,7 @@ class IptvSyncApp
 
         if (empty($providers)) {
             echo "No providers found\n";
-            return 0;
+            return $userId === null && $providerId === null ? 0 : 1;
         }
 
         $totalSynced = 0;
@@ -139,7 +139,7 @@ class IptvSyncApp
 
         if (empty($providers)) {
             echo "No providers found\n";
-            return 0;
+            return $userId === null && $providerId === null ? 0 : 1;
         }
 
         $totalEpisodes = 0;
@@ -175,7 +175,7 @@ class IptvSyncApp
 
         if (empty($providers)) {
             echo "No providers found\n";
-            return 0;
+            return $userId === null && $providerId === null ? 0 : 1;
         }
 
         $totalUpdated = 0;
@@ -209,7 +209,7 @@ class IptvSyncApp
 
         if (empty($providers)) {
             echo "No providers found\n";
-            return 0;
+            return $userId === null && $providerId === null ? 0 : 1;
         }
 
         $totalMissing = 0;
@@ -246,7 +246,7 @@ class IptvSyncApp
 
         if (empty($providers)) {
             echo "No providers found\n";
-            return 0;
+            return $userId === null && $providerId === null ? 0 : 1;
         }
 
         // Get unique user IDs from providers
@@ -422,9 +422,11 @@ try {
     }
     $batches = $syncModes[$selectedModes[0] ?? '--sync-ls'];
     $skipVod = isset($options['skip-vod']);
-    if ($skipVod && $action !== 'regroup') {
-        echo "Error: --skip-vod only applies to regroup\n";
-        exit(1);
+    $actionOptions = ['skip-vod' => 'regroup', 'ignore' => 'fixup', 'check-all' => 'testmissing', 'force' => 'episodes'];
+    foreach ($actionOptions as $flag => $requiredAction) {
+        if (isset($options[$flag]) && $action !== $requiredAction) {
+            throw new \InvalidArgumentException("--{$flag} only applies to {$requiredAction}");
+        }
     }
 
     // Process ignore fields (only applies to fixup)
@@ -437,26 +439,14 @@ try {
             echo "Error: Invalid ignore fields: " . implode(', ', $invalidFields) . "\n";
             exit(1);
         }
-
-        if ($action !== 'fixup') {
-            echo "Note: --ignore only applies to fixup action\n";
-        }
     }
 
-    if ($checkAll && $action !== 'testmissing') {
-        echo "Note: --check-all only applies to testmissing action\n";
-    }
-
-    if (!empty($ignoreFields) && $action === 'fixup') {
+    if ($ignoreFields) {
         echo "Ignoring fields: " . implode(', ', $ignoreFields) . "\n";
     }
 
-    if ($checkAll && $action === 'testmissing') {
+    if ($checkAll) {
         echo "Checking all streams (including inactive)\n";
-    }
-
-    if ($force && $action !== 'episodes') {
-        echo "Note: --force only applies to episodes action\n";
     }
 
     $app = new IptvSyncApp($ignoreFields, $checkAll, $force);
