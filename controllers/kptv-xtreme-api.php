@@ -237,21 +237,10 @@ if (! class_exists('KPTV_Xtream_API')) {
         {
 
             $types = is_array($streamType) ? $streamType : [$streamType];
-            $in = implode(',', array_fill(0, count($types), '?'));
-
-            $sql = 'SELECT DISTINCT
-                    s_tvg_group as category_name
-                    FROM kptv_streams
-                    WHERE u_id = ? AND s_active = 1 AND s_type_id IN (' . $in . ')';
-
-            $params = array_merge([$this->userId], $types);
-
-            if ($this->providerId !== null) {
-                $sql .= ' AND p_id = ?';
-                $params[] = $this->providerId;
-            }
-
-            $results = $this->query($sql)->bind($params)->fetch();
+            $results = $this->query('CALL ListXtreamCategories(?, ?, ?)')
+                ->bind([$this->userId, $this->providerId, json_encode(array_values($types), JSON_THROW_ON_ERROR)])
+                ->many()
+                ->fetch();
 
             if (!$results) {
                 return [];
@@ -282,40 +271,20 @@ if (! class_exists('KPTV_Xtream_API')) {
             $categoryId = \KPT\Cast::intOrNull($_GET['category_id'] ?? $_POST['category_id'] ?? null);
 
 
-            $sql = 'SELECT
-                    a.id as stream_id,
-                    a.s_channel as num,
-                    a.s_name as name,
-                    a.s_stream_uri as direct_source,
-                    a.s_tvg_id as epg_channel_id,
-                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kevp.us/tv/kptv-icon.svg") as stream_icon,
-                    a.s_tvg_group as category_name,
-                    b.sp_priority as stream_type,
-                    a.s_extras as custom_sid
-                    FROM kptv_streams a
-                    LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id AND b.u_id = a.u_id
-                    WHERE a.u_id = ? AND a.s_active = 1 AND a.s_type_id IN (?, ?)';
-
-            $params = [$this->userId, self::TYPE_LIVE, self::TYPE_247];
-
-            if ($this->providerId !== null) {
-                $sql .= ' AND a.p_id = ?';
-                $params[] = $this->providerId;
-            }
-
+            $category = null;
             if ($categoryId !== null && $categoryId !== 0) {
                 $categories = $this->getCategories(self::TYPE_LIVE_ALL);
                 if (!isset($categories[$categoryId - 1])) {
                     $this->sendSuccess([]);
                     return;
                 }
-                $sql .= ' AND COALESCE(NULLIF(a.s_tvg_group, ""), "Uncategorized") = ?';
-                $params[] = $categories[$categoryId - 1]['category_name'];
+                $category = $categories[$categoryId - 1]['category_name'];
             }
 
-            $sql .= ' ORDER BY b.sp_priority, a.s_name ASC';
-
-            $results = $this->query($sql)->bind($params)->fetch();
+            $results = $this->query('CALL ListXtreamLiveStreams(?, ?, ?)')
+                ->bind([$this->userId, $this->providerId, $category])
+                ->many()
+                ->fetch();
 
             if (!$results) {
                 $this->sendSuccess([]);
@@ -361,39 +330,20 @@ if (! class_exists('KPTV_Xtream_API')) {
         {
             $categoryId = \KPT\Cast::intOrNull($_GET['category_id'] ?? $_POST['category_id'] ?? null);
 
-            $sql = 'SELECT
-                    a.id as stream_id,
-                    a.s_channel as num,
-                    a.s_name as name,
-                    a.s_stream_uri as direct_source,
-                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kevp.us/tv/kptv-icon.svg") as stream_icon,
-                    a.s_tvg_group as category_name,
-                    b.sp_priority as stream_type,
-                    a.s_extras as container_extension
-                    FROM kptv_streams a
-                    LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id AND b.u_id = a.u_id
-                    WHERE a.u_id = ? AND a.s_active = 1 AND a.s_type_id = ?';
-
-            $params = [$this->userId, self::TYPE_VOD];
-
-            if ($this->providerId !== null) {
-                $sql .= ' AND a.p_id = ?';
-                $params[] = $this->providerId;
-            }
-
+            $category = null;
             if ($categoryId !== null && $categoryId !== 0) {
                 $categories = $this->getCategories(self::TYPE_VOD);
                 if (!isset($categories[$categoryId - 1])) {
                     $this->sendSuccess([]);
                     return;
                 }
-                $sql .= ' AND COALESCE(NULLIF(a.s_tvg_group, ""), "Uncategorized") = ?';
-                $params[] = $categories[$categoryId - 1]['category_name'];
+                $category = $categories[$categoryId - 1]['category_name'];
             }
 
-            $sql .= ' ORDER BY b.sp_priority, a.s_name ASC';
-
-            $results = $this->query($sql)->bind($params)->fetch();
+            $results = $this->query('CALL ListXtreamVodStreams(?, ?, ?)')
+                ->bind([$this->userId, $this->providerId, $category])
+                ->many()
+                ->fetch();
 
             if (!$results) {
                 $this->sendSuccess([]);
@@ -443,25 +393,8 @@ if (! class_exists('KPTV_Xtream_API')) {
                 return;
             }
 
-            $sql = 'SELECT
-                    a.id as stream_id,
-                    a.s_name as name,
-                    a.s_stream_uri as stream_url,
-                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kevp.us/tv/kptv-icon.svg") as stream_icon,
-                    a.s_tvg_group as category_name,
-                    a.s_extras as container_extension
-                    FROM kptv_streams a
-                    WHERE a.id = ? AND a.u_id = ? AND a.s_active = 1 AND a.s_type_id = ?';
-
-            $params = [$vodId, $this->userId, self::TYPE_VOD];
-
-            if ($this->providerId !== null) {
-                $sql .= ' AND a.p_id = ?';
-                $params[] = $this->providerId;
-            }
-
-            $result = $this->query($sql)
-                ->bind($params)
+            $result = $this->query('CALL GetXtreamVodInfo(?, ?, ?)')
+                ->bind([$this->userId, $this->providerId, $vodId])
                 ->single()
                 ->fetch();
 
@@ -504,39 +437,20 @@ if (! class_exists('KPTV_Xtream_API')) {
 
             $categoryId = \KPT\Cast::intOrNull($_GET['category_id'] ?? $_POST['category_id'] ?? null);
 
-            $sql = 'SELECT
-                    a.id as series_id,
-                    a.s_channel as num,
-                    a.s_name as name,
-                    a.s_stream_uri as direct_source,
-                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kevp.us/tv/kptv-icon.svg") as cover,
-                    a.s_series_modified as last_modified,
-                    a.s_tvg_group as category_name,
-                    b.sp_priority as stream_type
-                    FROM kptv_streams a
-                    LEFT OUTER JOIN kptv_stream_providers b ON b.id = a.p_id AND b.u_id = a.u_id
-                    WHERE a.u_id = ? AND a.s_active = 1 AND a.s_type_id = ?';
-
-            $params = [$this->userId, self::TYPE_SERIES];
-
-            if ($this->providerId !== null) {
-                $sql .= ' AND a.p_id = ?';
-                $params[] = $this->providerId;
-            }
-
+            $category = null;
             if ($categoryId !== null && $categoryId !== 0) {
                 $categories = $this->getCategories(self::TYPE_SERIES);
                 if (!isset($categories[$categoryId - 1])) {
                     $this->sendSuccess([]);
                     return;
                 }
-                $sql .= ' AND COALESCE(NULLIF(a.s_tvg_group, ""), "Uncategorized") = ?';
-                $params[] = $categories[$categoryId - 1]['category_name'];
+                $category = $categories[$categoryId - 1]['category_name'];
             }
 
-            $sql .= ' ORDER BY b.sp_priority, a.s_name ASC';
-
-            $results = $this->query($sql)->bind($params)->fetch();
+            $results = $this->query('CALL ListXtreamSeries(?, ?, ?)')
+                ->bind([$this->userId, $this->providerId, $category])
+                ->many()
+                ->fetch();
 
             if (!$results) {
                 $this->sendSuccess([]);
@@ -591,53 +505,20 @@ if (! class_exists('KPTV_Xtream_API')) {
                 return;
             }
 
-            $sql = 'SELECT
-                    a.id as stream_id,
-                    a.p_id,
-                    a.s_name as name,
-                    COALESCE(NULLIF(a.s_tvg_logo, ""), "https://cdn.kevp.us/tv/kptv-icon.svg") as cover,
-                    a.s_tvg_group as category_name
-                    FROM kptv_streams a
-                    WHERE a.id = ? AND a.u_id = ? AND a.s_active = 1 AND a.s_type_id = ?';
-
-            $params = [$seriesId, $this->userId, self::TYPE_SERIES];
-
-            if ($this->providerId !== null) {
-                $sql .= ' AND a.p_id = ?';
-                $params[] = $this->providerId;
-            }
-
-            $result = $this->query($sql)->bind($params)->single()->fetch();
+            $result = $this->query('CALL GetXtreamSeriesInfo(?, ?, ?)')
+                ->bind([$this->userId, $this->providerId, $seriesId])
+                ->single()
+                ->fetch();
 
             if (!$result) {
                 $this->sendSuccess(['seasons' => [], 'info' => [], 'episodes' => (object)[]]);
                 return;
             }
 
-            $epSql = 'SELECT
-                    id,
-                    se_season,
-                    se_episode_num,
-                    se_title,
-                    se_container_ext,
-                    se_plot,
-                    se_duration,
-                    se_duration_secs,
-                    se_bitrate,
-                    se_rating,
-                    se_release_date,
-                    se_tmdb_id,
-                    se_cover,
-                    se_cover_big,
-                    se_video,
-                    se_audio,
-                    se_custom_sid,
-                    se_added
-                    FROM kptv_stream_episodes
-                    WHERE s_id = ? AND u_id = ? AND p_id = ?
-                    ORDER BY se_season ASC, se_episode_num ASC';
-
-            $eps = $this->query($epSql)->bind([$result->stream_id, $this->userId, $result->p_id])->fetch();
+            $eps = $this->query('CALL ListXtreamSeriesEpisodes(?, ?, ?)')
+                ->bind([$this->userId, $result->p_id, $result->stream_id])
+                ->many()
+                ->fetch();
 
             $episodes = [];
             $seasons = [];
@@ -793,7 +674,7 @@ if (! class_exists('KPTV_Xtream_API')) {
             // Strip extension from streamId (e.g., "2000597.ts" -> "2000597")
             $streamId = preg_replace('/\.[a-zA-Z0-9]+$/', '', $streamId);
 
-            if (!ctype_digit($streamId)) {
+            if (!ctype_digit($streamId) || strlen(ltrim($streamId, '0')) > 20) {
                 http_response_code(404);
                 die('Stream not found');
             }
@@ -804,18 +685,8 @@ if (! class_exists('KPTV_Xtream_API')) {
             }
 
             // Look up the stream
-            $in = implode(',', array_fill(0, count($types), '?'));
-            $sql = "SELECT s_stream_uri FROM kptv_streams
-                    WHERE id = ? AND u_id = ? AND s_active = 1 AND s_type_id IN ({$in})";
-            $params = [$streamId, $this->userId, ...$types];
-
-            if ($this->providerId !== null) {
-                $sql .= ' AND p_id = ?';
-                $params[] = $this->providerId;
-            }
-
-            $result = $this->query($sql)
-                ->bind($params)
+            $result = $this->query('CALL GetXtreamStreamUri(?, ?, ?, ?)')
+                ->bind([ltrim($streamId, '0') ?: '0', $this->userId, $this->providerId, json_encode(array_values($types), JSON_THROW_ON_ERROR)])
                 ->single()
                 ->fetch();
 
@@ -839,7 +710,7 @@ if (! class_exists('KPTV_Xtream_API')) {
             // Strip extension from streamId (e.g., "2000597.mkv" -> "2000597")
             $episodeId = preg_replace('/\.[a-zA-Z0-9]+$/', '', $streamId);
 
-            if (!ctype_digit($episodeId)) {
+            if (!ctype_digit($episodeId) || strlen(ltrim($episodeId, '0')) > 20) {
                 http_response_code(404);
                 die('Episode not found');
             }
@@ -850,19 +721,8 @@ if (! class_exists('KPTV_Xtream_API')) {
             }
 
             // Look up the episode
-            $sql = 'SELECT a.se_stream_uri
-                    FROM kptv_stream_episodes a
-                    INNER JOIN kptv_streams b ON b.id = a.s_id AND b.u_id = a.u_id AND b.p_id = a.p_id
-                    WHERE a.id = ? AND a.u_id = ? AND b.s_active = 1 AND b.s_type_id = ?';
-            $params = [$episodeId, $this->userId, self::TYPE_SERIES];
-
-            if ($this->providerId !== null) {
-                $sql .= ' AND a.p_id = ?';
-                $params[] = $this->providerId;
-            }
-
-            $result = $this->query($sql)
-                ->bind($params)
+            $result = $this->query('CALL GetXtreamEpisodeUri(?, ?, ?, ?)')
+                ->bind([ltrim($episodeId, '0') ?: '0', $this->userId, $this->providerId, self::TYPE_SERIES])
                 ->single()
                 ->fetch();
 
@@ -893,17 +753,10 @@ if (! class_exists('KPTV_Xtream_API')) {
             echo '<tv generator-info-name="KPTV Stream Manager" source-info-name="KPTV Stream Manager">';
 
             // loop streams and output basic channel entries so the app has something to map
-            $sql = 'SELECT s_tvg_id, s_name, s_tvg_logo FROM kptv_streams
-            WHERE u_id = ? AND s_active = 1 AND s_type_id = 0 AND s_tvg_id != ""';
-            $params = [$this->userId];
-
-            if ($this->providerId !== null) {
-                $sql .= ' AND p_id = ?';
-                $params[] = $this->providerId;
-            }
-
-            $sql .= ' GROUP BY s_tvg_id';
-            $results = $this->query($sql)->bind($params)->fetch();
+            $results = $this->query('CALL ListXtreamXmltvChannels(?, ?)')
+                ->bind([$this->userId, $this->providerId])
+                ->many()
+                ->fetch();
 
             if ($results) {
                 foreach ($results as $row) {

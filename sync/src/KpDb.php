@@ -375,6 +375,23 @@ class KpDb
         return 0;
     }
 
+    public function callAffectedProcedure(string $procedure, array $args): int
+    {
+        $rows = $this->call_proc($procedure, $args, fetch: true);
+        if (!isset($rows[0]['affected'])) {
+            throw new \RuntimeException('Database procedure did not return an affected row count');
+        }
+
+        return (int)$rows[0]['affected'];
+    }
+
+    public function insertProcedureRows(string $procedure, array $rows, int $batchSize): void
+    {
+        foreach (array_chunk($rows, $batchSize) as $batch) {
+            $this->call_proc($procedure, [json_encode($batch, JSON_THROW_ON_ERROR)]);
+        }
+    }
+
     public function execute_raw(string $query, array $params = [], bool $fetch = false): mixed
     {
         try {

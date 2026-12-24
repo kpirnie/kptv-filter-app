@@ -163,40 +163,10 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                 $which = [0, 5];
             }
 
-            // setup the query to run
-            $sql = 'SELECT
-                    a.`s_channel` As TvgChNo, 
-                    a.`s_name` As TvgName, 
-                    a.`s_stream_uri` As Stream, 
-                    COALESCE(nullif(a.`s_tvg_id`,""), a.`s_orig_name`) As TvgID, 
-                    COALESCE(nullif(a.`s_tvg_group`,""), "Live Channels") As TvgGroup,
-                    COALESCE(nullif(a.`s_tvg_logo`,""), "https://cdn.kevp.us/tv/kptv-icon.svg") As TvgLogo, 
-                    a.`p_id`,
-                    b.`sp_priority` As TvgType,
-                    a.`s_type_id` AS StreamType
-                    FROM `kptv_streams` a
-                    LEFT OUTER JOIN `kptv_stream_providers` b ON b.`id` = a.`p_id` AND b.`u_id` = a.`u_id`
-                    WHERE ( a.`p_id` = ? AND `a`.`u_id` = ? ) AND ( ( a.`s_active` = 1 AND a.s_other = 0 ) AND %s )
-                    ORDER BY TvgType, a.`s_name` ASC, a.`id` ASC;';
-
-            // if we need to get all streams
-            if (is_array($which)) {
-                $placeholders = str_repeat('?,', count($which) - 1) . '?';
-                $sql = sprintf($sql, "a.`s_type_id` IN ($placeholders)");
-            } else {
-                $sql = sprintf($sql, "a.`s_type_id` = ?");
-            }
-
-            // setup the parameters
-            $params = is_array($which)
-                ? array_merge([$provider, $user], $which)
-                : [$provider, $user, $which];
-
-            // setup the recordset
-            $rs = $this->query($sql)->bind($params)->fetch();
-
-            // return the records
-            return $rs;
+            return $this->query('CALL ListPlaylistStreams(?, ?, ?)')
+                ->bind([$user, $provider, json_encode((array)$which, JSON_THROW_ON_ERROR)])
+                ->many()
+                ->fetch();
         }
 
         /**
@@ -219,40 +189,10 @@ if (! class_exists('KPTV_Stream_Playlists')) {
                 $which = [0, 5];
             }
 
-            // setup the query to run
-            $sql = 'SELECT
-                    a.`s_channel` as TvgChNo, 
-                    a.`s_name` as TvgName, 
-                    a.`s_stream_uri` as Stream, 
-                    COALESCE(nullif(a.`s_tvg_id`,""), a.`s_orig_name`) As TvgID, 
-                    COALESCE(nullif(a.`s_tvg_group`,""), "Live Channels") As TvgGroup,
-                    COALESCE(nullif(a.`s_tvg_logo`,""), "https://cdn.kevp.us/tv/kptv-icon.svg") As TvgLogo, 
-                    a.`p_id`,
-                    b.`sp_priority` AS TvgType,
-                    a.`s_type_id` AS StreamType
-                    FROM `kptv_streams` a
-                    LEFT OUTER JOIN `kptv_stream_providers` b ON b.`id` = a.`p_id` AND b.`u_id` = a.`u_id`
-                    WHERE a.`u_id` = ? AND ( ( a.`s_active` = 1 AND a.s_other = 0 ) AND %s )
-                    ORDER BY TvgType, a.`s_name` ASC, a.`id` ASC;';
-
-            // if we need to get all streams
-            if (is_array($which)) {
-                $placeholders = str_repeat('?,', count($which) - 1) . '?';
-                $sql = sprintf($sql, "a.`s_type_id` IN ($placeholders)");
-            } else {
-                $sql = sprintf($sql, "a.`s_type_id` = ?");
-            }
-
-            // setup the parameters
-            $params = is_array($which)
-                ? array_merge([$user], $which)
-                : [$user, $which];
-
-            // setup the recordset
-            $rs = $this->query($sql)->bind($params)->fetch();
-
-            // return the records
-            return $rs;
+            return $this->query('CALL ListPlaylistStreams(?, ?, ?)')
+                ->bind([$user, null, json_encode((array)$which, JSON_THROW_ON_ERROR)])
+                ->many()
+                ->fetch();
         }
 
         /**
@@ -264,26 +204,10 @@ if (! class_exists('KPTV_Stream_Playlists')) {
         private function getUserEpisodePlaylist(int $user): array|bool
         {
 
-            // setup the query to run
-            $sql = 'SELECT
-                    "0" As TvgChNo, 
-                    CONCAT(b.`s_name`, " - S", LPAD(a.`se_season`, 2, "0"), "E", LPAD(a.`se_episode_num`, 2, "0"),
-                        CASE WHEN a.`se_title` <> "" THEN CONCAT(" - ", a.`se_title`) ELSE "" END) As TvgName, 
-                    a.`se_stream_uri` As Stream, 
-                    b.`s_name` As TvgID, 
-                    CONCAT(b.`s_name`, " - Season ", LPAD(a.`se_season`, 2, "0")) As TvgGroup,
-                    COALESCE(nullif(a.`se_cover`,""), nullif(b.`s_tvg_logo`,""), "https://cdn.kevp.us/tv/kptv-icon.svg") As TvgLogo, 
-                    a.`p_id`,
-                    c.`sp_priority` As TvgType,
-                    b.`s_type_id` AS StreamType
-                    FROM `kptv_stream_episodes` a
-                    INNER JOIN `kptv_streams` b ON b.`id` = a.`s_id` AND b.`u_id` = a.`u_id` AND b.`p_id` = a.`p_id`
-                    LEFT OUTER JOIN `kptv_stream_providers` c ON c.`id` = a.`p_id` AND c.`u_id` = a.`u_id`
-                    WHERE a.`u_id` = ? AND ( ( b.`s_active` = 1 AND b.`s_other` = 0 ) AND b.`s_type_id` = 10 )
-                    ORDER BY TvgType, b.`s_name`, a.`se_season`, a.`se_episode_num` ASC, a.`id` ASC;';
-
-            // return the recordset
-            return $this->query($sql)->bind([$user])->fetch();
+            return $this->query('CALL ListPlaylistEpisodes(?, ?)')
+                ->bind([$user, null])
+                ->many()
+                ->fetch();
         }
 
         /**
@@ -296,26 +220,10 @@ if (! class_exists('KPTV_Stream_Playlists')) {
         private function getProviderEpisodePlaylist(int $user, int $provider): array|bool
         {
 
-            // setup the query to run
-            $sql = 'SELECT
-                    "0" As TvgChNo, 
-                    CONCAT(b.`s_name`, " - S", LPAD(a.`se_season`, 2, "0"), "E", LPAD(a.`se_episode_num`, 2, "0"),
-                        CASE WHEN a.`se_title` <> "" THEN CONCAT(" - ", a.`se_title`) ELSE "" END) As TvgName, 
-                    a.`se_stream_uri` As Stream, 
-                    b.`s_name` As TvgID, 
-                    CONCAT(b.`s_name`, " - Season ", LPAD(a.`se_season`, 2, "0")) As TvgGroup,
-                    COALESCE(nullif(a.`se_cover`,""), nullif(b.`s_tvg_logo`,""), "https://cdn.kevp.us/tv/kptv-icon.svg") As TvgLogo, 
-                    a.`p_id`,
-                    c.`sp_priority` As TvgType,
-                    b.`s_type_id` AS StreamType
-                    FROM `kptv_stream_episodes` a
-                    INNER JOIN `kptv_streams` b ON b.`id` = a.`s_id` AND b.`u_id` = a.`u_id` AND b.`p_id` = a.`p_id`
-                    LEFT OUTER JOIN `kptv_stream_providers` c ON c.`id` = a.`p_id` AND c.`u_id` = a.`u_id`
-                    WHERE ( a.`p_id` = ? AND a.`u_id` = ? ) AND ( ( b.`s_active` = 1 AND b.`s_other` = 0 ) AND b.`s_type_id` = 10 )
-                    ORDER BY TvgType, b.`s_name`, a.`se_season`, a.`se_episode_num` ASC, a.`id` ASC;';
-
-            // return the recordset
-            return $this->query($sql)->bind([$provider, $user])->fetch();
+            return $this->query('CALL ListPlaylistEpisodes(?, ?)')
+                ->bind([$user, $provider])
+                ->many()
+                ->fetch();
         }
 
         /**

@@ -27,7 +27,9 @@ class FixupEngine
 
     public function fixupProvider(array $provider): int
     {
-        $scope = [new WhereClause('u_id', $provider['u_id'], ComparisonOperator::EQ)];
+        $userId = (int)$provider['u_id'];
+        $providerId = isset($provider['id']) ? (int)$provider['id'] : null;
+        $scope = [new WhereClause('u_id', $userId, ComparisonOperator::EQ)];
         if (isset($provider['id'])) {
             $scope[] = new WhereClause('p_id', $provider['id'], ComparisonOperator::EQ);
         }
@@ -39,7 +41,9 @@ class FixupEngine
 
         $identityFields = ['s_orig_name', 's_stream_uri', 's_tvg_id', 's_type_id', 's_other'];
         $columns = array_values(array_unique(['id', 's_updated', ...$identityFields, ...$fields]));
-        $streams = $this->db->get_all(table: 'streams', columns: $columns, where: $scope) ?? [];
+        $streams = ($this->db->usesAppProcedures()
+            ? $this->db->call_proc('ListSyncFixupStreams', [$userId, $providerId], fetch: true)
+            : $this->db->get_all(table: 'streams', columns: $columns, where: $scope)) ?? [];
 
         $candidates = [];
         foreach ($streams as $stream) {
@@ -87,7 +91,7 @@ class FixupEngine
             }
         }
 
-        return $this->writeUpdates($updates, $scope, $identityFields);
+        return $this->writeUpdates($updates, $userId, $providerId, $scope, $identityFields);
     }
 
     private function identityKeys(array $stream): array
@@ -124,7 +128,7 @@ class FixupEngine
         };
     }
 
-    private function writeUpdates(array $updates, array $scope, array $identityFields): int
+    private function writeUpdates(array $updates, int $userId, ?int $providerId, array $scope, array $identityFields): int
     {
         $total = 0;
 
@@ -132,6 +136,19 @@ class FixupEngine
             $this->db->transaction();
             try {
                 foreach ($batch as [$previous, $changes]) {
+                    if ($this->db->usesAppProcedures()) {
+                        $total += $this->db->callAffectedProcedure('UpdateSyncFixupStream', [
+                            $userId,
+                            $providerId,
+                            $previous['id'],
+                            json_encode($previous, JSON_THROW_ON_ERROR),
+                            json_encode($changes, JSON_THROW_ON_ERROR),
+                            date('Y-m-d H:i:s'),
+                        ]);
+                        continue;
+                    }
+
+
                     $where = [...$scope, new WhereClause('id', $previous['id'], ComparisonOperator::EQ)];
 
                     // Preserve edits and identity changes made after the initial read.

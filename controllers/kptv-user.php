@@ -804,7 +804,7 @@ if (! class_exists('KPTV_User')) {
          */
         private function verifiedCurrentPasswordHash(int $userId, string $password): ?string
         {
-            $result = $this->query('SELECT u_pass FROM kptv_users WHERE id = ? AND u_active = 1')
+            $result = $this->query('CALL GetActivePasswordHash(?)')
                 ->bind([$userId])
                 ->single()
                 ->fetch();
@@ -817,13 +817,12 @@ if (! class_exists('KPTV_User')) {
          */
         private function updatePassword(int $userId, string $currentHash, string $newPassword): void
         {
-            $changed = $this->query('UPDATE kptv_users SET u_pass = ?, session_token = NULL, password_reset_hash = NULL,
-                    password_reset_expires = NULL, login_attempts = 0, locked_until = NULL, u_updated = CURRENT_TIMESTAMP
-                    WHERE id = ? AND u_active = 1 AND BINARY u_pass = BINARY ?')
+            $changed = $this->query('CALL ChangeActiveUserPassword(?, ?, ?)')
                 ->bind([self::hashPassword($newPassword), $userId, $currentHash])
-                ->execute();
+                ->single()
+                ->fetch();
 
-            if ($changed !== 1) {
+            if ((int)($changed->affected ?? 0) !== 1) {
                 throw new Exception('The account credential changed before the update.');
             }
         }
@@ -900,7 +899,7 @@ if (! class_exists('KPTV_User')) {
          */
         public function get_total_users_count(): int
         {
-            $result = $this->query('SELECT COUNT(id) as total FROM kptv_users')
+            $result = $this->query('CALL CountAppUsers()')
                 ->single()
                 ->fetch();
             return $result ? (int)$result->total : 0;
@@ -915,7 +914,7 @@ if (! class_exists('KPTV_User')) {
          */
         public function get_users_paginated(int $limit, int $offset): array
         {
-            $query = 'SELECT * FROM kptv_users ORDER BY u_created DESC LIMIT ? OFFSET ?';
+            $query = 'CALL ListAppUsersPage(?, ?)';
             return $this->query($query)->bind([$limit, $offset])->many()->fetch();
         }
 
@@ -935,17 +934,10 @@ if (! class_exists('KPTV_User')) {
                 throw new Exception('You cannot change your own status');
             }
 
-            $current = $this->query('SELECT u_active FROM kptv_users WHERE id = ?')
-                ->bind([$userId])
+            $this->query('CALL ToggleUserActiveStatus(?, ?)')
+                ->bind([$userId, $currentUserId])
                 ->single()
                 ->fetch();
-
-            if ($current) {
-                $newStatus = $current->u_active ? 0 : 1;
-                $this->query('UPDATE kptv_users SET u_active = ? WHERE id = ?')
-                    ->bind([$newStatus, $userId])
-                    ->execute();
-            }
         }
 
         /**
@@ -958,9 +950,10 @@ if (! class_exists('KPTV_User')) {
          */
         private function unlock_user_account(int $userId): void
         {
-            $this->query('UPDATE kptv_users SET login_attempts = 0, locked_until = NULL WHERE id = ?')
+            $this->query('CALL UnlockUserAccount(?)')
                 ->bind([$userId])
-                ->execute();
+                ->single()
+                ->fetch();
         }
 
         /**
@@ -984,16 +977,10 @@ if (! class_exists('KPTV_User')) {
                 throw new Exception('You cannot delete your own account');
             }
 
-            $prefix = TBL_PREFIX;
-
-            // Delete from all related tables
-            $this->query("DELETE FROM {$prefix}streams WHERE u_id = ?")->bind([$userId])->execute();
-            $this->query("DELETE FROM {$prefix}stream_filters WHERE u_id = ?")->bind([$userId])->execute();
-            $this->query("DELETE FROM {$prefix}stream_other WHERE u_id = ?")->bind([$userId])->execute();
-            $this->query("DELETE FROM {$prefix}stream_providers WHERE u_id = ?")->bind([$userId])->execute();
-
-            // Delete the user
-            $this->query("DELETE FROM {$prefix}users WHERE id = ?")->bind([$userId])->execute();
+            $this->query('CALL DeleteManagedUser(?, ?)')
+                ->bind([$userId, $currentUserId])
+                ->single()
+                ->fetch();
         }
 
         /**
@@ -1031,15 +1018,17 @@ if (! class_exists('KPTV_User')) {
             }
 
             // execute the update
-            $this->query('UPDATE kptv_users SET u_fname = ?, u_lname = ?, u_email = ?, u_role = ?, u_updated = CURRENT_TIMESTAMP WHERE id = ?')
+            $this->query('CALL UpdateManagedUser(?, ?, ?, ?, ?, ?)')
                 ->bind([
                     $data['u_fname'],
                     $data['u_lname'],
                     $data['u_email'],
                     $data['u_role'],
-                    $data['id']
+                    $data['id'],
+                    $currentUserId
                 ])
-                ->execute();
+                ->single()
+                ->fetch();
         }
 
         /**

@@ -54,13 +54,15 @@ class MissingChecker
             $this->db->lockSyncProvider($userId, $providerId);
 
             while (true) {
-                $streams = $this->db->get_all(
-                    table: 'streams',
-                    columns: ['id', 's_stream_uri', 's_orig_name'],
-                    where: [...$streamScope, new WhereClause('id', $lastId, ComparisonOperator::GT)],
-                    order_by: [new OrderByClause('id')],
-                    limit: 2000
-                );
+                $streams = $this->db->usesAppProcedures()
+                    ? $this->db->call_proc('ListSyncMissingCandidates', [$userId, $providerId, $this->checkAll, $lastId], fetch: true)
+                    : $this->db->get_all(
+                        table: 'streams',
+                        columns: ['id', 's_stream_uri', 's_orig_name'],
+                        where: [...$streamScope, new WhereClause('id', $lastId, ComparisonOperator::GT)],
+                        order_by: [new OrderByClause('id')],
+                        limit: 2000
+                    );
 
                 if (!$streams) {
                     break;
@@ -68,12 +70,14 @@ class MissingChecker
 
                 $existing = [];
                 $dropIds = [];
-                $rows = $this->db->get_all(
-                    table: 'stream_missing',
-                    columns: ['id', 'stream_id'],
-                    where: [...$missingScope, new WhereClause('stream_id', array_column($streams, 'id'), ComparisonOperator::IN)],
-                    order_by: [new OrderByClause('id')]
-                );
+                $rows = $this->db->usesAppProcedures()
+                    ? $this->db->call_proc('ListSyncMissingRows', [$userId, $providerId, json_encode(array_column($streams, 'id'), JSON_THROW_ON_ERROR)], fetch: true)
+                    : $this->db->get_all(
+                        table: 'stream_missing',
+                        columns: ['id', 'stream_id'],
+                        where: [...$missingScope, new WhereClause('stream_id', array_column($streams, 'id'), ComparisonOperator::IN)],
+                        order_by: [new OrderByClause('id')]
+                    );
 
                 foreach ($rows ?? [] as $row) {
                     if (isset($existing[$row['stream_id']])) {
@@ -109,14 +113,22 @@ class MissingChecker
                 }
 
                 if ($records) {
-                    $this->db->insert_many(table: 'stream_missing', data: $records, ignore_duplicates: false);
+                    if ($this->db->usesAppProcedures()) {
+                        $this->db->insertProcedureRows('InsertSyncMissingRows', $records, 1000);
+                    } else {
+                        $this->db->insert_many(table: 'stream_missing', data: $records, ignore_duplicates: false);
+                    }
                 }
 
                 if ($dropIds) {
-                    $this->db->delete('stream_missing', [
-                        ...$missingScope,
-                        new WhereClause('id', $dropIds, ComparisonOperator::IN),
-                    ]);
+                    if ($this->db->usesAppProcedures()) {
+                        $this->db->call_proc('DeleteSyncMissingRows', [$userId, $providerId, json_encode($dropIds, JSON_THROW_ON_ERROR)]);
+                    } else {
+                        $this->db->delete('stream_missing', [
+                            ...$missingScope,
+                            new WhereClause('id', $dropIds, ComparisonOperator::IN),
+                        ]);
+                    }
                 }
             }
 
