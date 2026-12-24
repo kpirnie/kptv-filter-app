@@ -49,7 +49,7 @@ A self-hosted PHP app for managing IPTV providers, filtering streams, and export
 - Web server:
   - Nginx or Apache (HTTPS strongly recommended)
 - Database:
-  - **MariaDB** with JSON_TABLE and the utf8mb4_uca1400_ai_ci collation
+  - **MariaDB** with JSON_TABLE and the utf8mb4_uca1400_ai_ci collation. The UCA 14.0 collations were introduced in MariaDB 10.10. [JSON_TABLE documentation](https://mariadb.com/docs/server/reference/sql-functions/special-functions/json-functions/json_table) [MariaDB Unicode documentation](https://mariadb.com/docs/server/reference/data-types/string-data-types/character-sets/unicode)
 
 ---
 
@@ -171,6 +171,14 @@ RewriteRule ^ index.php [QSA,L]
 - Register at `/users/register`
 - Activate via email (SMTP settings required)
 - Log in at `/users/login`
+
+On a fresh database, new accounts start as regular users. After activating the first administrator's account, use your database administrator account to grant that specific user the admin role.
+
+```sql
+UPDATE kptv_users
+SET u_role = 99
+WHERE u_name = 'your-admin-username' AND u_active = 1;
+```
 
 ### 2) Add providers
 
