@@ -220,13 +220,13 @@ class KPTV_Proxy
             CURLOPT_WRITEFUNCTION => function ($ch, string $chunk) use (
                 &$responseStatus, &$responseHeaders, &$playlist, &$body, &$started, &$tooLarge, $fallbackType
             ): int {
+                $playlist = $playlist || $this->isPlaylistType($responseHeaders['content-type'] ?? '');
                 if ($responseStatus < 200 || $responseStatus >= 300 || connection_aborted()
-                    || ($responseStatus === 206 && $this->hasContentEncoding($responseHeaders))) {
+                    || ($responseStatus === 206 && ($playlist || $this->hasContentEncoding($responseHeaders)))) {
                     return 0;
                 }
 
                 $length = strlen($chunk);
-                $playlist = $playlist || $this->isPlaylistType($responseHeaders['content-type'] ?? '');
                 if (!$started && !$playlist && $responseStatus === 200) {
                     // Hold enough bytes to recognize an extensionless playlist with or without a BOM.
                     $chunk = $body . $chunk;
@@ -288,13 +288,18 @@ class KPTV_Proxy
             header('Content-Range: ' . $responseHeaders['content-range']);
             return null;
         }
+        $playlist = $playlist || $this->isPlaylistType($responseHeaders['content-type'] ?? '');
+        if ($responseStatus === 206 && $playlist) {
+            $this->sendError('Upstream returned a partial playlist', 502);
+            return null;
+        }
         if ($error !== CURLE_OK || $responseStatus < 200 || $responseStatus >= 300
             || ($responseStatus === 206 && $this->hasContentEncoding($responseHeaders))) {
             $this->sendError($tooLarge ? 'Playlist too large' : 'Could not load stream', 502);
             return null;
         }
 
-        if ($playlist || $this->isPlaylistType($responseHeaders['content-type'] ?? '')) {
+        if ($playlist) {
             $this->sendHeaders();
             http_response_code($responseStatus);
             header('Content-Type: application/vnd.apple.mpegurl');
