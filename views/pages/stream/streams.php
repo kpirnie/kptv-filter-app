@@ -51,6 +51,14 @@ if ($other_type === 0) {
 $rowActionsConfig = $viewConfig->row ?? [];
 $bulkActionsConfig = $viewConfig->bulk ?? [];
 
+$providerOptions = $formFieldsConfig['p_id']['options'];
+$providerNameCounts = array_count_values($providerOptions);
+foreach ($providerOptions as $providerId => $name) {
+    if ($providerNameCounts[$name] > 1) {
+        $providerOptions[$providerId] = sprintf('%s (ID %d)', $name, $providerId);
+    }
+}
+
 // Configure database via constructor
 $dbconf = (array) \KPTV::get_setting('database');
 
@@ -114,7 +122,7 @@ $dt->table('kptv_streams s')
     ]))
     ->filter(array_filter([
         's_orig_name'  => ['operator' => 'LIKE', 'label' => 'Original Name', 'type' => 'text', 'placeholder' => 'Search by original name'],
-        'p.sp_name'    => ['operator' => '=', 'label' => 'Provider', 'type' => 'select', 'options' => array_combine($formFieldsConfig['p_id']['options'], $formFieldsConfig['p_id']['options'])],
+        's.p_id'       => ['operator' => '=', 'label' => 'Provider', 'type' => 'select', 'options' => $providerOptions],
         's_tvg_group'    => ['operator' => '=', 'label' => 'Group', 'type' => 'select', 'options' => \KPTV::getGroupNames($userId, $type_value, $other_type)],
         's_type_id'    => ($other_type === 1) ? ['operator' => '=', 'label' => 'Type', 'type' => 'select', 'options' => array_map(fn(array $st): string => $st['label'], \KPTV::stream_types())] : null,
     ]))
