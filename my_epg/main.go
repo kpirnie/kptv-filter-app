@@ -58,13 +58,21 @@ const maxSourceBytes int64 = 512 << 20
 
 // mergeEPGFiles publishes an XMLTV document only after all selected passes succeed.
 func mergeEPGFiles(srcFiles []string, outPath string) error {
-	valid := make([]string, 0, len(srcFiles))
-	for _, src := range srcFiles {
-		if err := scanXMLTV(src, "", nil); err != nil {
-			log.Printf("Skipping invalid XMLTV source %s: %v", src, err)
+	type source struct {
+		path string
+		info os.FileInfo
+	}
+	valid := make([]source, 0, len(srcFiles))
+	for _, path := range srcFiles {
+		info, err := os.Stat(path)
+		if err == nil {
+			err = scanXMLTV(path, info, "", nil)
+		}
+		if err != nil {
+			log.Printf("Skipping invalid XMLTV source %s: %v", path, err)
 			continue
 		}
-		valid = append(valid, src)
+		valid = append(valid, source{path: path, info: info})
 	}
 	if len(valid) == 0 {
 		return fmt.Errorf("no valid XMLTV sources")
@@ -97,7 +105,7 @@ func mergeEPGFiles(srcFiles []string, outPath string) error {
 	for _, tag := range []string{"channel", "programme"} {
 		log.Printf("Merge pass: %s", tag)
 		for _, src := range valid {
-			err := scanXMLTV(src, tag, func(dec *xml.Decoder, start xml.StartElement) error {
+			err := scanXMLTV(src.path, src.info, tag, func(dec *xml.Decoder, start xml.StartElement) error {
 				switch tag {
 				case "channel":
 					id := strings.TrimSpace(attribute(start, "id"))
@@ -124,7 +132,7 @@ func mergeEPGFiles(srcFiles []string, outPath string) error {
 				return copyElement(dec, enc, start)
 			})
 			if err != nil {
-				return fmt.Errorf("could not merge %s: %w", src, err)
+				return fmt.Errorf("could not merge %s: %w", src.path, err)
 			}
 		}
 	}
@@ -165,7 +173,7 @@ func mergeEPGFiles(srcFiles []string, outPath string) error {
 }
 
 // scanXMLTV checks for a single tv root and visits direct children of that root.
-func scanXMLTV(path, tag string, visit func(*xml.Decoder, xml.StartElement) error) error {
+func scanXMLTV(path string, expected os.FileInfo, tag string, visit func(*xml.Decoder, xml.StartElement) error) error {
 	// Open without blocking so a named pipe cannot stall the regular-file check.
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -179,6 +187,10 @@ func scanXMLTV(path, tag string, visit func(*xml.Decoder, xml.StartElement) erro
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxSourceBytes {
 		return fmt.Errorf("source must be a regular XML file no larger than %d bytes", maxSourceBytes)
+	}
+
+	if !sameXMLTVSource(expected, info) {
+		return fmt.Errorf("XMLTV source changed between merge passes")
 	}
 
 	input := &io.LimitedReader{R: file, N: maxSourceBytes + 1}
@@ -197,6 +209,13 @@ func scanXMLTV(path, tag string, visit func(*xml.Decoder, xml.StartElement) erro
 			}
 			if input.N == 0 {
 				return fmt.Errorf("XMLTV source exceeded %d bytes", maxSourceBytes)
+			}
+			current, err := file.Stat()
+			if err != nil {
+				return err
+			}
+			if !sameXMLTVSource(info, current) {
+				return fmt.Errorf("XMLTV source changed while being read")
 			}
 			return nil
 		}
@@ -230,6 +249,10 @@ func scanXMLTV(path, tag string, visit func(*xml.Decoder, xml.StartElement) erro
 			}
 		}
 	}
+}
+
+func sameXMLTVSource(first, second os.FileInfo) bool {
+	return os.SameFile(first, second) && first.Size() == second.Size() && first.ModTime().Equal(second.ModTime())
 }
 
 // programmeStartKey matches fully specified times across source time zones.
