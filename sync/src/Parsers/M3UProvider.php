@@ -6,11 +6,11 @@ namespace Kptv\IptvSync\Parsers;
 
 class M3UProvider extends BaseProvider
 {
-    public function fetchStreams(?int $type = null): array
+    public function iterateStreams(?int $type = null): \Generator
     {
         // the playlist parser has live, 24/7 and VOD rows, with no series catalog
         if ($type === 10) {
-            return [];
+            return;
         }
 
         $content = $this->makeRequest($this->domain);
@@ -19,13 +19,11 @@ class M3UProvider extends BaseProvider
             throw new \RuntimeException('Invalid M3U playlist header');
         }
 
-        $streams = $this->parseM3u($content, $type);
-        return $streams;
+        yield from $this->parseM3u($content, $type);
     }
 
-    private function parseM3u(string $content, ?int $type): array
+    private function parseM3u(string $content, ?int $type): \Generator
     {
-        $streams = [];
         $pending = null;
         $size = strlen($content);
 
@@ -66,7 +64,7 @@ class M3UProvider extends BaseProvider
             // 24/7 entries are part of the live batch.
             $batchType = $streamType === 5 ? 0 : $streamType;
             if ($type === null || $type === $batchType) {
-                $streams[] = [
+                yield [
                     's_type_id' => $streamType,
                     's_orig_name' => $pending['name'],
                     's_name' => $pending['title'],
@@ -83,8 +81,6 @@ class M3UProvider extends BaseProvider
         if ($pending !== null) {
             throw new \RuntimeException('M3U playlist entry is missing its stream URL');
         }
-
-        return $streams;
     }
 
     private function parseExtinfLine(string $line): array

@@ -7,7 +7,7 @@ namespace Kptv\IptvSync;
 class CurlClient
 {
     private const MAX_REQUESTS = 2;
-    private const MAX_CATALOG_BYTES = 64 * 1024 * 1024;
+    private const MAX_CATALOG_BYTES = 1024 * 1024 * 1024;
     private const MAX_EPISODE_RESPONSE_BYTES = 16 * 1024 * 1024;
 
     private int $cnxLimit;
@@ -57,7 +57,7 @@ class CurlClient
             }
 
             if ($response->tooLarge) {
-                throw new \RuntimeException('Provider catalog exceeds the 64 MiB response limit');
+                throw new \RuntimeException('Provider catalog exceeds the 1 GiB response limit');
             }
 
             if ($completed !== false && $errno === CURLE_OK) {

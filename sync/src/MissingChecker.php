@@ -22,14 +22,13 @@ class MissingChecker
 
         // Get streams from provider
         $parser = ProviderFactory::create($provider);
-        $providerStreams = $parser->fetchStreams();
 
         // Build a lookup for each provider stream name and URL pair
         $providerPairs = [];
         $playbackUrls = [];
         $seriesIds = [];
         $isXtream = $parser instanceof XtremeCodesProvider;
-        foreach ($providerStreams as $stream) {
+        foreach ($parser->iterateStreams() as $stream) {
             $name = (string)($stream['s_orig_name'] ?? '');
             $uri = (string)($stream['s_stream_uri'] ?? '');
             if ($uri !== '') {
@@ -47,11 +46,10 @@ class MissingChecker
             }
         }
 
-        unset($providerStreams);
-
         $missing = 0;
         $lastId = 0;
 
+        // Only reconcile after the complete provider catalog has been validated.
         $this->db->transaction();
         try {
             $this->db->lockSyncProvider($provider);

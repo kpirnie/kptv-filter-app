@@ -28,7 +28,12 @@ abstract class BaseProvider
         $this->curl = new CurlClient(cnxLimit: $this->cnxLimit);
     }
 
-    abstract public function fetchStreams(?int $type = null): array;
+    public function fetchStreams(?int $type = null): array
+    {
+        return iterator_to_array($this->iterateStreams($type), preserve_keys: false);
+    }
+
+    abstract public function iterateStreams(?int $type = null): \Generator;
 
     /**
      * Fetch a single URL. Returns response body as string.

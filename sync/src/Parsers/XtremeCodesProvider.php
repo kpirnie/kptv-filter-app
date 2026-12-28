@@ -42,7 +42,7 @@ class XtremeCodesProvider extends BaseProvider
         $this->streamVod = "{$domain}/movie/{$username}/{$password}/{id}.{ext}";
     }
 
-    public function fetchStreams(?int $type = null): array
+    public function iterateStreams(?int $type = null): \Generator
     {
         echo "Fetching streams from Xtreme Codes API...\n";
 
@@ -53,39 +53,32 @@ class XtremeCodesProvider extends BaseProvider
         ];
         $this->loadCategories($type);
 
-        // A sync batch fetches only its own listing and reports any fetch failure
         if ($type !== null) {
-            [$url, $label] = $sources[$type];
-            return $this->fetchListing($url, $type, $label);
+            $sources = [$type => $sources[$type]];
         }
 
-        // Existing callers still get an aggregate listing
-        $allStreams = [];
+        $total = 0;
         foreach ($sources as $streamType => [$url, $label]) {
-            foreach ($this->fetchListing($url, $streamType, $label) as $stream) {
-                $allStreams[] = $stream;
+            echo "Fetching {$label} streams...\n";
+            $count = 0;
+            foreach ($this->fetchApi($url, $streamType) as $stream) {
+                $count++;
+                yield $stream;
             }
-            if ($streamType !== 10) {
+            echo sprintf("Retrieved %s {$label} streams\n", number_format($count));
+            $total += $count;
+            if ($type === null && $streamType !== 10) {
                 sleep(1);
             }
         }
 
-        echo sprintf("Total streams retrieved: %s\n", number_format(count($allStreams)));
-        return $allStreams;
+        if ($type === null) {
+            echo sprintf("Total streams retrieved: %s\n", number_format($total));
+        }
     }
 
-    private function fetchListing(string $url, int $type, string $label): array
+    private function fetchApi(string $url, int $streamType): \Generator
     {
-        echo "Fetching {$label} streams...\n";
-        $streams = $this->fetchApi($url, $type);
-        echo sprintf("Retrieved %s {$label} streams\n", number_format(count($streams)));
-        return $streams;
-    }
-
-    private function fetchApi(string $url, int $streamType): array
-    {
-        $streams = [];
-
         foreach ($this->fetchCatalog($url) as $item) {
             $streamId = $this->readCatalogId($item, $streamType);
             $name = $item['name'] ?? null;
@@ -129,7 +122,7 @@ class XtremeCodesProvider extends BaseProvider
 
             $tvgId = $item['epg_channel_id'] ?? $item['tmdb_id'] ?? null;
             $logo = $item['stream_icon'] ?? $item['cover'] ?? null;
-            $streams[] = [
+            yield [
                 's_type_id' => $typeId,
                 's_orig_name' => $name,
                 's_tvg_id' => is_string($tvgId) || is_int($tvgId) ? (string)$tvgId : null,
@@ -139,8 +132,6 @@ class XtremeCodesProvider extends BaseProvider
                 's_extras' => $streamType === 10 ? (string)$streamId : null
             ];
         }
-
-        return $streams;
     }
 
     /**
