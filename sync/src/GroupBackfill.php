@@ -5,9 +5,6 @@ declare(strict_types=1);
 namespace Kptv\IptvSync;
 
 use Kptv\IptvSync\KpDb;
-use Kptv\IptvSync\Database\WhereClause;
-use Kptv\IptvSync\Database\ComparisonOperator;
-use Kptv\IptvSync\Database\OrderByClause;
 use Kptv\IptvSync\Parsers\ProviderFactory;
 
 class GroupBackfill
@@ -60,28 +57,13 @@ class GroupBackfill
 
         $updated = 0;
         $lastId = 0;
-        $where = [
-            new WhereClause('u_id', $userId, ComparisonOperator::EQ),
-            new WhereClause('p_id', $providerId, ComparisonOperator::EQ)
-        ];
-        if ($skipVod) {
-            $where[] = new WhereClause('s_type_id', 4, ComparisonOperator::NE);
-        }
 
         do {
             $batchUpdated = 0;
             $this->db->transaction();
             try {
                 $this->db->lockSyncProvider($provider);
-                $dbStreams = $this->db->usesAppProcedures()
-                    ? $this->db->call_proc('ListSyncGroupCandidates', [$userId, $providerId, $skipVod, $lastId, self::CHUNK], fetch: true)
-                    : $this->db->get_all(
-                        table: 'streams',
-                        columns: ['id', 's_type_id', 's_orig_name', 's_stream_uri', 's_tvg_group'],
-                        where: [...$where, new WhereClause('id', $lastId, ComparisonOperator::GT)],
-                        order_by: [new OrderByClause('id')],
-                        limit: self::CHUNK
-                    );
+                $dbStreams = $this->db->call_proc('ListSyncGroupCandidates', [$userId, $providerId, $skipVod, $lastId, self::CHUNK], fetch: true);
 
                 $batchCount = count($dbStreams ?? []);
                 foreach ($dbStreams ?? [] as $stream) {
@@ -92,14 +74,7 @@ class GroupBackfill
                         continue;
                     }
 
-                    $changed = $this->db->usesAppProcedures()
-                        ? $this->db->callAffectedProcedure('BackfillSyncStreamGroup', [$userId, $providerId, $lastId, $group, $stream['s_type_id'], $stream['s_orig_name'], $stream['s_stream_uri']])
-                        : $this->db->updateStreamFields($userId, $providerId, (int)$lastId, ['s_tvg_group' => $group], [
-                            new WhereClause('s_type_id', $stream['s_type_id'], ComparisonOperator::EQ),
-                            new WhereClause('s_orig_name', $stream['s_orig_name'], ComparisonOperator::EQ),
-                            new WhereClause('s_stream_uri', $stream['s_stream_uri'], ComparisonOperator::EQ),
-                            new WhereClause("COALESCE(s_tvg_group, '')", '', ComparisonOperator::EQ),
-                        ]);
+                    $changed = $this->db->callAffectedProcedure('BackfillSyncStreamGroup', [$userId, $providerId, $lastId, $group, $stream['s_type_id'], $stream['s_orig_name'], $stream['s_stream_uri']]);
                     $batchUpdated += $changed;
                 }
                 $this->db->commit();

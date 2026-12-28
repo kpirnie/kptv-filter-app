@@ -5,9 +5,6 @@ declare(strict_types=1);
 namespace Kptv\IptvSync;
 
 use Kptv\IptvSync\KpDb;
-use Kptv\IptvSync\Database\WhereClause;
-use Kptv\IptvSync\Database\ComparisonOperator;
-use Kptv\IptvSync\Database\OrderByClause;
 use Kptv\IptvSync\Parsers\M3UProvider;
 use Kptv\IptvSync\Parsers\ProviderFactory;
 
@@ -91,19 +88,10 @@ class SyncEngine
             return 0;
         }
 
-        // Live and 24/7 share an upstream listing and a sync transaction
-        $types = $type === 0 ? [0, 5] : [$type];
-        $providerScope = [
-            new WhereClause('u_id', $userId, ComparisonOperator::EQ),
-            new WhereClause('p_id', $providerId, ComparisonOperator::EQ),
-        ];
-        $scope = [...$providerScope, new WhereClause('s_type_id', $types, ComparisonOperator::IN)];
-        $otherScope = [...$providerScope, new WhereClause('s_type_id', $types, ComparisonOperator::NOT_IN)];
-
         $this->db->transaction();
         try {
             $this->db->lockSyncProvider($provider);
-            $this->clearStage($userId, $providerId, $type, $scope);
+            $this->db->call_proc('ClearOwnedSyncStage', [$userId, $providerId, $type]);
             $displayNames = $this->stageStreams($rawStreams, $userId, $providerId);
             unset($rawStreams);
 
@@ -112,13 +100,11 @@ class SyncEngine
                 $userId,
                 $providerId,
                 $type,
-                $scope,
-                $otherScope,
                 $parser instanceof M3UProvider,
                 $displayNames
             );
 
-            $this->clearStage($userId, $providerId, $type, $scope);
+            $this->db->call_proc('ClearOwnedSyncStage', [$userId, $providerId, $type]);
             $this->db->commit();
         } catch (\Throwable $error) {
             $this->db->rollback();
@@ -127,16 +113,6 @@ class SyncEngine
 
         echo sprintf("Sync complete: %s streams processed\n", number_format($syncedCount));
         return $syncedCount;
-    }
-
-    private function clearStage(int $userId, int $providerId, int $type, array $scope): void
-    {
-        if ($this->db->usesAppProcedures()) {
-            $this->db->call_proc('ClearOwnedSyncStage', [$userId, $providerId, $type]);
-            return;
-        }
-
-        $this->db->delete('stream_temp', $scope);
     }
 
     private function stageStreams(array $rawStreams, int $userId, int $providerId): array
@@ -175,32 +151,14 @@ class SyncEngine
             }
 
             if (count($tempRecords) >= 1000) {
-                if ($this->db->usesAppProcedures()) {
-                    $this->db->insertProcedureRows('InsertSyncStageRows', $tempRecords, 1000);
-                } else {
-                    $this->db->insert_many(
-                        table: 'stream_temp',
-                        data: $tempRecords,
-                        ignore_duplicates: false,
-                        batch_size: 1000
-                    );
-                }
+                $this->db->insertProcedureRows('InsertSyncStageRows', $tempRecords, 1000);
                 $insertedCount += count($tempRecords);
                 $tempRecords = [];
             }
         }
 
         if (!empty($tempRecords)) {
-            if ($this->db->usesAppProcedures()) {
-                $this->db->insertProcedureRows('InsertSyncStageRows', $tempRecords, 1000);
-            } else {
-                $this->db->insert_many(
-                    table: 'stream_temp',
-                    data: $tempRecords,
-                    ignore_duplicates: false,
-                    batch_size: 1000
-                );
-            }
+            $this->db->insertProcedureRows('InsertSyncStageRows', $tempRecords, 1000);
             $insertedCount += count($tempRecords);
         }
 
@@ -212,22 +170,12 @@ class SyncEngine
         int $userId,
         int $providerId,
         int $type,
-        array $scope,
-        array $otherScope,
         bool $isM3u,
         array $displayNames
     ): int {
-        $useProcedures = $this->db->usesAppProcedures();
         $args = [$userId, $providerId, $type];
 
-        $existingStreams = $useProcedures
-            ? $this->db->call_proc('ListOwnedSyncStreamCandidates', $args, fetch: true)
-            : $this->db->get_all(
-                table: 'streams',
-                columns: ['id', 's_type_id', 's_other', 's_orig_name', 's_stream_uri', 's_updated', 's_extras'],
-                where: $scope,
-                order_by: [new OrderByClause('id')]
-            );
+        $existingStreams = $this->db->call_proc('ListOwnedSyncStreamCandidates', $args, fetch: true);
 
         if ($type === 10 && !empty($existingStreams) && !array_key_exists('s_extras', $existingStreams[0])) {
             throw new \RuntimeException('Install the current routine.sql before syncing series');
@@ -256,9 +204,7 @@ class SyncEngine
         }
         unset($existingStreams);
 
-        $tempStreams = $useProcedures
-            ? $this->db->call_proc('ListOwnedSyncStage', $args, fetch: true)
-            : $this->db->get_all(table: 'stream_temp', where: $scope, order_by: [new OrderByClause('id')]);
+        $tempStreams = $this->db->call_proc('ListOwnedSyncStage', $args, fetch: true);
 
         if (empty($tempStreams)) {
             echo "No streams in temporary table\n";
@@ -299,7 +245,7 @@ class SyncEngine
                 $pendingPairs[$name][$uri] = true;
             }
         }
-        $this->findMovedStreams($userId, $providerId, $type, $otherScope, $pendingPairs, $crossTypeMatches);
+        $this->findMovedStreams($userId, $providerId, $type, $pendingPairs, $crossTypeMatches);
         unset($pendingPairs);
 
         $uriUpdates = [];
@@ -458,14 +404,7 @@ class SyncEngine
             echo "Updating stream URIs...\n";
             $updateCount = 0;
             foreach ($uriUpdates as [$streamId, $uri, $extras, $previousUri]) {
-                $changed = $this->db->usesAppProcedures()
-                    ? $this->db->callAffectedProcedure('UpdateSyncStreamUri', [$userId, $providerId, $streamId, $uri, $extras, $previousUri])
-                    : $this->db->updateStreamFields($userId, $providerId, $streamId, [
-                        's_stream_uri' => $uri,
-                        's_extras' => $extras,
-                    ], [
-                        new WhereClause('HEX(s_stream_uri)', strtoupper(bin2hex($previousUri)), ComparisonOperator::EQ),
-                    ]);
+                $changed = $this->db->callAffectedProcedure('UpdateSyncStreamUri', [$userId, $providerId, $streamId, $uri, $extras, $previousUri]);
                 if ($changed) {
                     $updatedIds[$streamId] = true;
                 }
@@ -482,11 +421,7 @@ class SyncEngine
             echo "Updating stream names...\n";
             $updateCount = 0;
             foreach ($nameUpdates as [$streamId, $name, $previousName]) {
-                $changed = $this->db->usesAppProcedures()
-                    ? $this->db->callAffectedProcedure('UpdateSyncOriginalName', [$userId, $providerId, $streamId, $name, $previousName])
-                    : $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_orig_name' => $name], [
-                        new WhereClause('HEX(s_orig_name)', strtoupper(bin2hex($previousName)), ComparisonOperator::EQ),
-                    ]);
+                $changed = $this->db->callAffectedProcedure('UpdateSyncOriginalName', [$userId, $providerId, $streamId, $name, $previousName]);
                 if ($changed) {
                     $updatedIds[$streamId] = true;
                 }
@@ -501,13 +436,7 @@ class SyncEngine
         if ($typeUpdates) {
             $reclassified = 0;
             foreach ($typeUpdates as $streamId) {
-                $changed = $this->db->usesAppProcedures()
-                    ? $this->db->callAffectedProcedure('ReclassifySyncContinuousStream', [$userId, $providerId, $streamId])
-                    : $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_type_id' => 5], [
-                        new WhereClause('s_type_id', [0, 4], ComparisonOperator::IN),
-                        new WhereClause('s_other', 0, ComparisonOperator::EQ),
-                        new WhereClause('s_updated', null, ComparisonOperator::IS_NULL),
-                    ]);
+                $changed = $this->db->callAffectedProcedure('ReclassifySyncContinuousStream', [$userId, $providerId, $streamId]);
                 if ($changed) {
                     $updatedIds[$streamId] = true;
                 }
@@ -539,36 +468,19 @@ class SyncEngine
                 ];
             }
 
-            if ($this->db->usesAppProcedures()) {
-                $this->db->insertProcedureRows('InsertSyncStreams', $insertRecords, 500);
-            } else {
-                $this->db->insert_many(
-                    table: 'streams',
-                    data: $insertRecords,
-                    ignore_duplicates: false,
-                    batch_size: 500
-                );
-            }
+            $this->db->insertProcedureRows('InsertSyncStreams', $insertRecords, 500);
             echo sprintf("Inserted %s new streams\n", number_format(count($inserts)));
         }
 
         return count($updatedIds) + count($inserts);
     }
 
-    private function findMovedStreams(int $userId, int $providerId, int $type, array $scope, array $pendingPairs, array &$crossTypeMatches): void
+    private function findMovedStreams(int $userId, int $providerId, int $type, array $pendingPairs, array &$crossTypeMatches): void
     {
         $lastId = 0;
         $chunkSize = 1000;
         while ($pendingPairs) {
-            $rows = $this->db->usesAppProcedures()
-                ? $this->db->call_proc('ListSyncOtherTypeStreams', [$userId, $providerId, $type, $lastId, $chunkSize], fetch: true)
-                : $this->db->get_all(
-                    table: 'streams',
-                    columns: ['id', 's_type_id', 's_other', 's_orig_name', 's_stream_uri', 's_updated'],
-                    where: [...$scope, new WhereClause('id', $lastId, ComparisonOperator::GT)],
-                    order_by: [new OrderByClause('id')],
-                    limit: $chunkSize
-                );
+            $rows = $this->db->call_proc('ListSyncOtherTypeStreams', [$userId, $providerId, $type, $lastId, $chunkSize], fetch: true);
 
             foreach ($rows ?? [] as $row) {
                 $lastId = $row['id'];

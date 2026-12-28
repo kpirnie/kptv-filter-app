@@ -221,6 +221,8 @@ php sync/kptv-sync.php testmissing --check-all
 php sync/kptv-sync.php fixup --ignore logo,channel
 ```
 
+The CLI requires MariaDB with the `mysql` driver, the `kptv_` table prefix, and the procedures in [assets/routine.sql](assets/routine.sql).
+
 The CLI returns a nonzero exit code when an action or any selected provider fails. Episode sync reuses a successful refresh for 24 hours when the provider omits the series modification timestamp. Use `episodes --force` to refresh anyway.
 
 ### 5) Automate sync with cron (example)

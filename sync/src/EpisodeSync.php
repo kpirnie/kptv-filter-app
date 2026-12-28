@@ -5,14 +5,11 @@ declare(strict_types=1);
 namespace Kptv\IptvSync;
 
 use Kptv\IptvSync\KpDb;
-use Kptv\IptvSync\Database\WhereClause;
-use Kptv\IptvSync\Database\ComparisonOperator;
 use Kptv\IptvSync\Parsers\ProviderFactory;
 use Kptv\IptvSync\Parsers\XtremeCodesProvider;
 
 class EpisodeSync
 {
-    private const TYPE_SERIES = 10;
     private const CHUNK = 8;
     private const REFRESH_INTERVAL = 86400;
     private const CHECKED_AT_PREFIX = 'checked_at:';
@@ -36,18 +33,7 @@ class EpisodeSync
             return $totals;
         }
 
-        $parents = $this->db->usesAppProcedures()
-            ? $this->db->call_proc('ListSyncSeriesParents', [$userId, $providerId], fetch: true)
-            : $this->db->get_all(
-                table: 'streams',
-                columns: ['id', 's_extras', 's_series_modified'],
-                where: [
-                    new WhereClause('u_id', $userId, ComparisonOperator::EQ),
-                    new WhereClause('p_id', $providerId, ComparisonOperator::EQ),
-                    new WhereClause('s_type_id', self::TYPE_SERIES, ComparisonOperator::EQ),
-                    new WhereClause('s_active', 1, ComparisonOperator::EQ)
-                ]
-            );
+        $parents = $this->db->call_proc('ListSyncSeriesParents', [$userId, $providerId], fetch: true);
 
         if (empty($parents)) {
             echo "No active series for this provider\n";
@@ -235,40 +221,17 @@ class EpisodeSync
             }
         }
 
-        $providerScope = [
-            new WhereClause('u_id', $userId, ComparisonOperator::EQ),
-            new WhereClause('p_id', $providerId, ComparisonOperator::EQ),
-        ];
-        $episodeScope = [...$providerScope, new WhereClause('s_id', $streamId, ComparisonOperator::EQ)];
         $this->db->transaction();
 
         try {
             $this->db->lockSyncProvider($provider);
-            $parent = $this->db->usesAppProcedures()
-                ? ($this->db->call_proc('GetSyncSeriesParent', [$userId, $providerId, $streamId, $seriesId], fetch: true)[0] ?? null)
-                : $this->db->get_one(
-                    table: 'streams',
-                    columns: ['s_series_modified'],
-                    where: [
-                        ...$providerScope,
-                        new WhereClause('id', $streamId, ComparisonOperator::EQ),
-                        new WhereClause('s_type_id', self::TYPE_SERIES, ComparisonOperator::EQ),
-                        new WhereClause('s_active', 1, ComparisonOperator::EQ),
-                        new WhereClause('s_extras', $seriesId, ComparisonOperator::EQ),
-                    ]
-                );
+            $parent = $this->db->call_proc('GetSyncSeriesParent', [$userId, $providerId, $streamId, $seriesId], fetch: true)[0] ?? null;
 
             if (!$parent || (string)($parent['s_series_modified'] ?? '') !== $stored) {
                 throw new \RuntimeException('Series changed while its episodes were being fetched');
             }
 
-            $existing = $this->db->usesAppProcedures()
-                ? $this->db->call_proc('ListSyncEpisodes', [$userId, $providerId, $streamId], fetch: true)
-                : $this->db->get_all(
-                    table: 'stream_episodes',
-                    columns: ['id', 'se_prov_ep_id'],
-                    where: $episodeScope
-                );
+            $existing = $this->db->call_proc('ListSyncEpisodes', [$userId, $providerId, $streamId], fetch: true);
             $currentIds = array_column($existing ?? [], 'id', 'se_prov_ep_id');
             $new = [];
             $written = 0;
@@ -279,42 +242,21 @@ class EpisodeSync
                     continue;
                 }
 
-                $written += $this->db->usesAppProcedures()
-                    ? $this->db->callAffectedProcedure('UpdateSyncEpisode', [$userId, $providerId, $streamId, $currentIds[$episodeId], json_encode($record, JSON_THROW_ON_ERROR)])
-                    : $this->db->update(
-                        table: 'stream_episodes',
-                        where: [...$episodeScope, new WhereClause('id', $currentIds[$episodeId], ComparisonOperator::EQ)],
-                        data: $record
-                    );
+                $written += $this->db->callAffectedProcedure('UpdateSyncEpisode', [$userId, $providerId, $streamId, $currentIds[$episodeId], json_encode($record, JSON_THROW_ON_ERROR)]);
                 unset($currentIds[$episodeId]);
             }
 
             if ($new) {
-                if ($this->db->usesAppProcedures()) {
-                    $this->db->insertProcedureRows('InsertSyncEpisodes', $new, 500);
-                } else {
-                    $this->db->insert_many(table: 'stream_episodes', data: $new, ignore_duplicates: false, batch_size: 500);
-                }
+                $this->db->insertProcedureRows('InsertSyncEpisodes', $new, 500);
                 $written += count($new);
             }
 
             foreach (array_chunk(array_values($currentIds), 500) as $obsoleteIds) {
-                if ($this->db->usesAppProcedures()) {
-                    $this->db->call_proc('DeleteSyncEpisodes', [$userId, $providerId, $streamId, json_encode($obsoleteIds, JSON_THROW_ON_ERROR)]);
-                } else {
-                    $this->db->delete('stream_episodes', [
-                        ...$episodeScope,
-                        new WhereClause('id', $obsoleteIds, ComparisonOperator::IN),
-                    ]);
-                }
+                $this->db->call_proc('DeleteSyncEpisodes', [$userId, $providerId, $streamId, json_encode($obsoleteIds, JSON_THROW_ON_ERROR)]);
             }
 
             $timestamp = $modified !== '' ? $modified : self::CHECKED_AT_PREFIX . time();
-            if ($this->db->usesAppProcedures()) {
-                $this->db->call_proc('UpdateSyncSeriesTimestamp', [$userId, $providerId, $streamId, $timestamp], fetch: true);
-            } else {
-                $this->db->updateStreamFields($userId, $providerId, $streamId, ['s_series_modified' => $timestamp]);
-            }
+            $this->db->call_proc('UpdateSyncSeriesTimestamp', [$userId, $providerId, $streamId, $timestamp], fetch: true);
             $this->db->commit();
             return $written;
         } catch (\Throwable $error) {

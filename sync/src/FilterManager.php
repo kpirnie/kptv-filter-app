@@ -5,9 +5,6 @@ declare(strict_types=1);
 namespace Kptv\IptvSync;
 
 use Kptv\IptvSync\KpDb;
-use Kptv\IptvSync\Database\WhereClause;
-use Kptv\IptvSync\Database\ComparisonOperator;
-use Kptv\IptvSync\Database\OrderByClause;
 
 class FilterManager
 {
@@ -23,20 +20,7 @@ class FilterManager
 
     public function getFilters(int $userId): array
     {
-        if ($this->db->usesAppProcedures()) {
-            return $this->db->call_proc('ListActiveUserFilters', [$userId], fetch: true) ?? [];
-        }
-
-        $filters = $this->db->get_all(
-            table: 'stream_filters',
-            where: [
-                new WhereClause('u_id', $userId, ComparisonOperator::EQ),
-                new WhereClause('sf_active', 1, ComparisonOperator::EQ)
-            ],
-            order_by: [new OrderByClause('sf_type_id'), new OrderByClause('id')]
-        );
-
-        return $filters ?? [];
+        return $this->db->call_proc('ListActiveUserFilters', [$userId], fetch: true) ?? [];
     }
 
     public function applyFilters(array $streams, array $filters): array

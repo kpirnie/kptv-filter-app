@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace Kptv\IptvSync;
 
-use Kptv\IptvSync\Database\ComparisonOperator;
-use Kptv\IptvSync\Database\WhereClause;
-
 class FixupEngine
 {
     private const BATCH_SIZE = 1000;
@@ -29,21 +26,12 @@ class FixupEngine
     {
         $userId = (int)$provider['u_id'];
         $providerId = isset($provider['id']) ? (int)$provider['id'] : null;
-        $scope = [new WhereClause('u_id', $userId, ComparisonOperator::EQ)];
-        if (isset($provider['id'])) {
-            $scope[] = new WhereClause('p_id', $provider['id'], ComparisonOperator::EQ);
-        }
-
         $fields = array_values(array_diff_key(self::FIELDS, array_flip($this->ignoreFields)));
         if (!$fields) {
             return 0;
         }
 
-        $identityFields = ['s_orig_name', 's_stream_uri', 's_tvg_id', 's_type_id', 's_other'];
-        $columns = array_values(array_unique(['id', 's_updated', ...$identityFields, ...$fields]));
-        $streams = ($this->db->usesAppProcedures()
-            ? $this->db->call_proc('ListSyncFixupStreams', [$userId, $providerId], fetch: true)
-            : $this->db->get_all(table: 'streams', columns: $columns, where: $scope)) ?? [];
+        $streams = $this->db->call_proc('ListSyncFixupStreams', [$userId, $providerId], fetch: true) ?? [];
 
         $candidates = [];
         foreach ($streams as $stream) {
@@ -91,7 +79,7 @@ class FixupEngine
             }
         }
 
-        return $this->writeUpdates($updates, $userId, $providerId, $scope, $identityFields);
+        return $this->writeUpdates($updates, $userId, $providerId);
     }
 
     private function identityKeys(array $stream): array
@@ -128,7 +116,7 @@ class FixupEngine
         };
     }
 
-    private function writeUpdates(array $updates, int $userId, ?int $providerId, array $scope, array $identityFields): int
+    private function writeUpdates(array $updates, int $userId, ?int $providerId): int
     {
         $total = 0;
 
@@ -136,39 +124,14 @@ class FixupEngine
             $this->db->transaction();
             try {
                 foreach ($batch as [$previous, $changes]) {
-                    if ($this->db->usesAppProcedures()) {
-                        $total += $this->db->callAffectedProcedure('UpdateSyncFixupStream', [
-                            $userId,
-                            $providerId,
-                            $previous['id'],
-                            json_encode($previous, JSON_THROW_ON_ERROR),
-                            json_encode($changes, JSON_THROW_ON_ERROR),
-                            date('Y-m-d H:i:s'),
-                        ]);
-                        continue;
-                    }
-
-
-                    $where = [...$scope, new WhereClause('id', $previous['id'], ComparisonOperator::EQ)];
-
-                    // Preserve edits and identity changes made after the initial read.
-                    $check = array_unique(['s_updated', ...$identityFields, ...array_keys($changes)]);
-                    foreach ($check as $field) {
-                        $value = $previous[$field];
-                        if ($value === null) {
-                            $where[] = new WhereClause($field, null, ComparisonOperator::IS_NULL);
-                        } elseif (in_array($field, ['s_type_id', 's_other', 's_guide'], true)) {
-                            $where[] = new WhereClause($field, $value, ComparisonOperator::EQ);
-                        } else {
-                            $where[] = new WhereClause("HEX({$field})", strtoupper(bin2hex((string)$value)), ComparisonOperator::EQ);
-                        }
-                    }
-
-                    $total += $this->db->update(
-                        table: 'streams',
-                        where: $where,
-                        data: [...$changes, 's_updated' => date('Y-m-d H:i:s')]
-                    );
+                    $total += $this->db->callAffectedProcedure('UpdateSyncFixupStream', [
+                        $userId,
+                        $providerId,
+                        $previous['id'],
+                        json_encode($previous, JSON_THROW_ON_ERROR),
+                        json_encode($changes, JSON_THROW_ON_ERROR),
+                        date('Y-m-d H:i:s'),
+                    ]);
                 }
                 $this->db->commit();
             } catch (\Throwable $error) {

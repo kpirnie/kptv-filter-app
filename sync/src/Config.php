@@ -11,14 +11,11 @@ class Config
     private static ?self $instance = null;
 
     private function __construct(
-        public readonly string $dbdriver,
         public readonly ?string $dbserver,
         public readonly ?int $dbport,
         public readonly string $dbuser,
         public readonly string $dbpassword,
         public readonly string $dbschema,
-        public readonly string $dbpath,
-        public readonly string $dbTblprefix,
         public readonly ?string $dbcharset,
         public readonly ?string $dbcollation
     ) {}
@@ -41,20 +38,21 @@ class Config
             throw new RuntimeException('Database configuration not found in application config');
         }
         $dbConfig = $config->database;
+        if (($dbConfig->driver ?? null) !== 'mysql' || ($dbConfig->tbl_prefix ?? 'kptv_') !== 'kptv_') {
+            throw new RuntimeException('CLI sync requires MariaDB with the mysql driver and kptv_ table prefix');
+        }
+
         $port = $dbConfig->port ?? null;
         if ($port !== null && filter_var($port, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]) === false) {
             throw new RuntimeException('Invalid database port in application config');
         }
 
         self::$instance = new self(
-            dbdriver: $dbConfig->driver ?? 'sqlite',
             dbserver: $dbConfig->server ?? $dbConfig->host ?? null,
             dbport: $port === null ? null : (int)$port,
             dbuser: $dbConfig->username ?? '',
             dbpassword: $dbConfig->password ?? '',
             dbschema: $dbConfig->schema ?? $dbConfig->database ?? '',
-            dbpath: $dbConfig->sqlite_path ?? $dbConfig->path ?? $appPath . '/database.sqlite',
-            dbTblprefix: $dbConfig->tbl_prefix ?? 'kptv_',
             dbcharset: $dbConfig->charset ?? null,
             dbcollation: $dbConfig->collation ?? null
         );
