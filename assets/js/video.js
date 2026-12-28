@@ -26,14 +26,14 @@ class MultiFormatPlayer {
             return;
         }
 
-        const playback = new AbortController();
+        const streamType = this.detectStreamType(source.href);
+        const playback = { controller: new AbortController(), url, streamType };
         this.playback = playback;
         this.showLoadingModal();
 
         const useProxy = options.useProxy !== false;
         const streamUrl = useProxy ? this.getProxiedUrl(source.href) : source.href;
-        const streamType = this.detectStreamType(source.href);
-        const signal = playback.signal;
+        const signal = playback.controller.signal;
         const hls = () => this.tryHLS(streamUrl, signal);
         const mpegts = () => this.tryMpegTS(streamUrl, signal);
         const videojs = () => this.tryVideoJS(streamUrl, signal);
@@ -193,9 +193,10 @@ class MultiFormatPlayer {
             const fail = () => {
                 if (!settled) {
                     finish(false);
-                } else if (this.disposeActivePlayer === dispose) {
-                    this.disposeActivePlayer = null;
-                    this.disposePlayer(dispose);
+                } else if (this.disposeActivePlayer === dispose && this.playback?.controller.signal === signal) {
+                    const { url, streamType } = this.playback;
+                    this.stop();
+                    this.showFallbackModal(url, streamType);
                 }
             };
             const timer = setTimeout(fail, 8000);
@@ -417,7 +418,7 @@ class MultiFormatPlayer {
 
     cleanup() {
         this.modalPlayback = null;
-        this.playback?.abort();
+        this.playback?.controller.abort();
         this.playback = null;
         const dispose = this.disposeActivePlayer;
         this.disposeActivePlayer = null;
