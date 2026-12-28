@@ -39,6 +39,13 @@ The earlier incremental migrations live in Git history. The final incremental pr
 - Xtream lists reuse a category snapshot for filtering and row labels. The limited guide gives priority to current and nearby programmes.
 - The dashboard excludes Other from the four normal active-category totals after refreshing GetOwnedStreamCounts and GetOwnedProviderStreamCounts from the consolidated routine file. The same two definitions are included in [assets/migration.sql](assets/migration.sql), which also converts existing provider costs to exact two-decimal storage. Previously stored FLOAT values are rounded to cents during conversion.
 
+## Database access paths
+
+- Account and session operations, export authorization and data reads, dashboard counts, provider origins, and request rate windows use named routines. Their PHP callers bind arguments and consume rows or affected counts according to the individual routine contracts.
+- DataTables generates queries for grid filters, sort order, pagination, and generic form writes. The stream, missing, provider, filter, and admin grids keep their configured owner or administrator scope. Application callbacks use routines for stream and provider removal, missing resolution and removal, filter form saves, stream moves and toggles, and account deletion. The library still owns generic CRUD and inline edit SQL where the route has no routine callback.
+- The CLI uses the sync, episode, missing, fixup, and backfill routines when configured for the MySQL driver and the `kptv_` prefix. Its connection takes a provider-scoped advisory lock before fetching a catalog and releases it in a finally block. The lock stays on the same connection across the fetch and writes.
+- The CLI still has a parallel path for SQLite and alternative table prefixes. That path uses the query builder in `sync/src/KpDb.php` with bound row values and the configured table prefix. This remains a source-level difference from the standard deployment. The routine definitions in `assets/routine.sql` hard-code the `kptv_` prefix.
+
 ## Remaining decisions and live checks
 
 - A live database review is needed before adding foreign keys or uniqueness constraints or dropping indexes. Episode IDs remain unique within each provider. The schema retains manual provider IDs and missing-stream sentinels. The owner confirmed that an already-active stream stays active when a later sync filter excludes it. The missing check continues to compare against the unfiltered provider catalog.
