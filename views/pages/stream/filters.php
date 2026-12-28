@@ -17,7 +17,23 @@ $userId = \KPTV_User::get_current_user()->id;
 $dbconf = (array) KPTV::get_setting('database');
 
 // fire up the datatables class
-$dt = new \KPT\DataTables($dbconf);
+$dt = new class ($dbconf) extends \KPT\DataTables {
+    public function getBulkActions(): array
+    {
+        $actions = parent::getBulkActions();
+        unset($actions['actions']['delete']);
+        return $actions;
+    }
+};
+
+$removeFilters = static function (array $ids, \KPT\Database $db) use ($userId): int|false {
+    $result = $db->query('CALL RemoveOwnedStreamFilters(?, ?)')
+        ->bind([$userId, json_encode(array_values($ids), JSON_THROW_ON_ERROR)])
+        ->single()
+        ->fetch();
+
+    return (int)($result->affected ?? 0) ?: false;
+};
 
 // setup the form fields
 $formFields = \KPTV::view_configs('filters', userId: $userId)->form;
@@ -57,14 +73,43 @@ $dt->table('kptv_stream_filters')
     ->inlineEditable(['sf_active', 'sf_type_id', 'sf_filter'])
     ->perPage(25)
     ->pageSizeOptions([25, 50, 100, 250], true)
-    ->bulkActions(true)
-    ->actions('end', true, true, [])
+    ->bulkActions(true, [
+        'deletefilters' => [
+            'label' => 'Delete Selected',
+            'icon' => 'trash',
+            'class' => 'uk-button-danger',
+            'confirm' => 'Are you sure you want to delete the selected filters?',
+            'callback' => $removeFilters,
+            'success_message' => 'Selected filters deleted successfully',
+            'error_message' => 'Failed to delete selected filters',
+        ],
+    ])
+    ->actionGroups([
+        ['edit'],
+        [
+            'deletefilter' => [
+                'icon' => 'trash',
+                'title' => 'Delete Filter',
+                'confirm' => 'Are you sure you want to delete this filter?',
+                'callback' => static fn ($rowId, $row, $db) => $removeFilters([$rowId], $db),
+                'success_message' => 'Filter deleted successfully',
+                'error_message' => 'Failed to delete filter',
+            ],
+        ],
+    ])
     ->addForm('Add a Filter', $formFields, class: 'uk-grid-small uk-grid')
     ->editForm('Update a Filter', $formFields, class: 'uk-grid-small uk-grid');
 
-// Validate the complete rule before saving changes from either form.
+// Route filter writes through their scoped routines.
 $action = $_POST['action'] ?? $_GET['action'] ?? null;
 $action = is_string($action) ? preg_replace('/[^a-zA-Z0-9_.-]/', '', trim($action)) : null;
+if ($action === 'delete_record') {
+    http_response_code(400);
+    header('Content-Type: application/json');
+    echo json_encode(['success' => false, 'message' => 'Use the filter removal action.']);
+    exit;
+}
+
 if (in_array($action, ['add_record', 'edit_record', 'inline_edit'], true)) {
     header('Content-Type: application/json');
     $token = $_SERVER['HTTP_X_KPT_DATATABLES_TOKEN'] ?? $_POST['_token'] ?? '';

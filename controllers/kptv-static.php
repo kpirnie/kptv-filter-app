@@ -1415,7 +1415,7 @@ if (! class_exists('KPTV_Static')) {
                 ->single()
                 ->fetch();
 
-            return $result !== false;
+            return (int)($result->affected ?? 0) > 0;
         }
 
         /**

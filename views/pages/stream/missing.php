@@ -17,7 +17,14 @@ $userId = KPTV_User::get_current_user()->id;
 $dbconf = (array) KPTV::get_setting('database');
 
 // fire up the datatables class
-$dt = new KPT\DataTables($dbconf);
+$dt = new class ($dbconf) extends KPT\DataTables {
+    public function getBulkActions(): array
+    {
+        $actions = parent::getBulkActions();
+        unset($actions['actions']['delete']);
+        return $actions;
+    }
+};
 
 // setup the row actions - extract from view_configs
 $bulkActionsConfig = KPTV::view_configs('missing', userId: $userId)->bulk;
@@ -58,6 +65,15 @@ $dt->table('kptv_stream_missing m')
     ->pageSizeOptions([25, 50, 100, 250], true)
     ->bulkActions(true, $bulkActionsConfig)
     ->actionGroups($rowActionsConfig);
+
+// Missing records are removed through the scoped row and bulk callbacks.
+$action = $_POST['action'] ?? $_GET['action'] ?? null;
+if (is_string($action) && preg_replace('/[^a-zA-Z0-9_.-]/', '', trim($action)) === 'delete_record') {
+    http_response_code(400);
+    header('Content-Type: application/json');
+    echo json_encode(['success' => false, 'message' => 'Use the missing stream removal action.']);
+    exit;
+}
 
 // Handle AJAX requests (before any HTML output)
 \KPTV::handleDataTableAjax($dt);

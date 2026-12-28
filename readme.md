@@ -50,7 +50,7 @@ A self-hosted PHP app for managing IPTV providers, filtering streams, and export
   - Nginx or Apache (HTTPS strongly recommended)
 - Database:
   - **MariaDB** with JSON_TABLE and the utf8mb4_uca1400_ai_ci collation. The UCA 14.0 collations were introduced in MariaDB 10.10. [JSON_TABLE documentation](https://mariadb.com/docs/server/reference/sql-functions/special-functions/json-functions/json_table) [MariaDB Unicode documentation](https://mariadb.com/docs/server/reference/data-types/string-data-types/character-sets/unicode)
-  - Existing v2 installations can import [assets/migration.sql](assets/migration.sql) to convert provider costs to exact cents and update the dashboard counts. Use an account with permission to alter the provider table and replace the two procedures. Import the schema file only for a fresh installation because it drops tables.
+  - Existing v2 installations can import [assets/migration.sql](assets/migration.sql) to convert provider costs to exact cents, update dashboard counts, and install the filter deletion routine. Use an account with permission to alter the provider table and manage routines. Make sure the application account can execute the new routine. Import the schema file only for a fresh installation because it drops tables.
 
 ---
 

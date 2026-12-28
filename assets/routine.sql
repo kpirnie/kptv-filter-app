@@ -888,6 +888,24 @@ CREATE PROCEDURE `RemoveOwnedProviders` (IN `p_user_id` BIGINT, IN `p_provider_i
     SELECT `v_owned` AS `removed`;
 END$$
 
+DROP PROCEDURE IF EXISTS `RemoveOwnedStreamFilters`$$
+CREATE PROCEDURE `RemoveOwnedStreamFilters` (IN p_user_id BIGINT, IN p_filter_ids JSON)
+MODIFIES SQL DATA SQL SECURITY INVOKER
+BEGIN
+    IF p_filter_ids IS NULL OR JSON_TYPE(p_filter_ids) <> 'ARRAY'
+        OR JSON_LENGTH(p_filter_ids) NOT BETWEEN 1 AND 1000 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid filter selection';
+    END IF;
+
+    DELETE f
+    FROM kptv_stream_filters f
+    INNER JOIN JSON_TABLE(p_filter_ids, '$[*]' COLUMNS (id_text VARCHAR(32) PATH '$')) req
+        ON f.id = CAST(CASE WHEN req.id_text REGEXP '^[1-9][0-9]{0,18}$' THEN req.id_text END AS UNSIGNED)
+    WHERE f.u_id = p_user_id;
+
+    SELECT ROW_COUNT() AS affected;
+END$$
+
 DROP PROCEDURE IF EXISTS `RemoveOwnedStreams`$$
 CREATE PROCEDURE `RemoveOwnedStreams` (
     IN p_user_id BIGINT, IN p_stream_ids JSON, IN p_source_type TINYINT, IN p_source_active BOOLEAN
