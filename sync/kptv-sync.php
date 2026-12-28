@@ -99,7 +99,7 @@ class IptvSyncApp
         }
 
         echo str_repeat('=', 60) . "\n";
-        echo "SYNC COMPLETE\n";
+        echo "SYNC COMPLETE", $totalErrors > 0 ? " WITH ERRORS\n" : "\n";
         echo str_repeat('=', 60) . "\n";
         echo "Providers processed: " . count($providers) . "\n";
         echo "Streams synced: {$totalSynced}\n";
@@ -139,7 +139,7 @@ class IptvSyncApp
         }
 
         echo str_repeat('=', 60) . "\n";
-        echo "EPISODE SYNC COMPLETE\n";
+        echo "EPISODE SYNC COMPLETE", $totalErrors > 0 ? " WITH ERRORS\n" : "\n";
         echo str_repeat('=', 60) . "\n";
         echo "Providers processed: " . count($providers) . "\n";
         echo "Episodes synced: {$totalEpisodes}\n";
@@ -177,7 +177,7 @@ class IptvSyncApp
         }
 
         echo str_repeat('=', 60) . "\n";
-        echo "GROUP BACKFILL COMPLETE\n";
+        echo "GROUP BACKFILL COMPLETE", $totalErrors > 0 ? " WITH ERRORS\n" : "\n";
         echo str_repeat('=', 60) . "\n";
         echo "Providers processed: " . count($providers) . "\n";
         echo "Groups updated: {$totalUpdated}\n";
@@ -218,7 +218,7 @@ class IptvSyncApp
         }
 
         echo str_repeat('=', 60) . "\n";
-        echo "MISSING CHECK COMPLETE\n";
+        echo "MISSING CHECK COMPLETE", $totalErrors > 0 ? " WITH ERRORS\n" : "\n";
         echo str_repeat('=', 60) . "\n";
         echo "Providers checked: " . count($providers) . "\n";
         echo "Missing streams: {$totalMissing}\n";
@@ -257,7 +257,7 @@ class IptvSyncApp
         }
 
         echo str_repeat('=', 60) . "\n";
-        echo "FIXUP COMPLETE\n";
+        echo "FIXUP COMPLETE", $totalErrors > 0 ? " WITH ERRORS\n" : "\n";
         echo str_repeat('=', 60) . "\n";
         echo "Users processed: " . count($userIds) . "\n";
         echo "Records fixed: {$totalFixed}\n";
@@ -297,7 +297,7 @@ IPTV Provider Sync - PHP 8.4
 Usage: php kptv-sync.php <action> [options]
 
 Actions:
-  sync          Sync streams from providers (updates only s_orig_name and s_stream_uri)
+  sync          Reconcile provider catalogs with existing and new streams
   testmissing   Check for missing streams
   fixup         Run metadata fixup (propagates metadata across matching streams)
   cleanup       Remove orphaned streams, episodes, missing records, and staging rows

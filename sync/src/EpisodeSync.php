@@ -87,7 +87,9 @@ class EpisodeSync
         unset($parents, $modified, $seen, $duplicates);
 
         if (empty($stale)) {
-            echo "All series episode lists are current\n";
+            echo $totals['errors'] > 0
+                ? "No series episode lists refreshed because of the reported errors\n"
+                : "No series episode lists need refreshing\n";
             return $totals;
         }
 
