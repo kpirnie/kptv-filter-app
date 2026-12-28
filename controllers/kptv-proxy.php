@@ -374,7 +374,11 @@ class KPTV_Proxy
         http_response_code($status);
 
         $type = $headers['content-type'] ?? '';
-        if (!preg_match('~\A(?:audio|video)/[a-z0-9.+-]+\z~i', $type)) {
+        $multipartBoundary = <<<'REGEX'
+~\Amultipart/byteranges[ \t]*;[ \t]*boundary=(?:[a-z0-9'+_.-]{1,70}|"[a-z0-9'()+_,./:=? -]{0,69}[a-z0-9'()+_,./:=?-]")\z~i
+REGEX;
+        $multipart = $status === 206 && preg_match($multipartBoundary, $type) === 1;
+        if (!$multipart && !preg_match('~\A(?:audio|video)/[a-z0-9.+-]+\z~i', $type)) {
             $type = $fallbackType;
         }
         header('Content-Type: ' . $type);
@@ -387,7 +391,7 @@ class KPTV_Proxy
         }
 
         foreach ($forwarded as $name) {
-            if (isset($headers[$name])) {
+            if (isset($headers[$name]) && (!$multipart || $name !== 'content-range')) {
                 header($name . ': ' . $headers[$name]);
             }
         }
