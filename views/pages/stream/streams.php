@@ -159,6 +159,7 @@ $dt->table('kptv_streams s')
     ->perPage(25)
     ->pageSizeOptions([25, 50, 100, 250], true)
     ->bulkActions(true, $bulkActions)
+    ->fileUpload(allowedExtensions: ['jpg', 'jpeg', 'png', 'gif'])
     ->addForm('Add a Stream', $formFieldsConfig, class: 'uk-grid-small uk-grid')
     ->editForm('Update a Stream', $formFieldsConfig, class: 'uk-grid-small uk-grid')
     ->actionGroups([

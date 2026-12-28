@@ -1555,6 +1555,10 @@ if (! class_exists('KPTV_Static')) {
                         $_POST[$action === 'bulk_action' ? 'selected_ids' : 'ids'] ?? null,
                         $validId
                     ),
+                    'upload_file' => (bool)array_intersect(['file', 'image'], array_merge(
+                        array_column($table->getAddFormConfig()['fields'] ?? [], 'type'),
+                        array_column($table->getEditFormConfig()['fields'] ?? [], 'type')
+                    )),
                     default => true,
                 };
             }
