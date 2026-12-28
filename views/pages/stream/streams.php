@@ -44,6 +44,10 @@ $userId = \KPTV_User::get_current_user()->id;
 // setup the stream forms and actions
 $viewConfig = \KPTV::view_configs('streams', userId: $userId, streamActive: $active_value);
 $formFieldsConfig = $viewConfig->form ?? [];
+if ($other_type === 0) {
+    // Typed pages pin the stream type through the table scope.
+    unset($formFieldsConfig['s_type_id']);
+}
 $rowActionsConfig = $viewConfig->row ?? [];
 $bulkActionsConfig = $viewConfig->bulk ?? [];
 
