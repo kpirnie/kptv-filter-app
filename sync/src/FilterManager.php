@@ -148,10 +148,6 @@ class FilterManager
      */
     private function matchesRegex(string $pattern, string $subject, int $filterId): bool
     {
-        if ($subject === '') {
-            return false;
-        }
-
         if (isset($this->regexCache[$pattern][$subject])) {
             return $this->regexCache[$pattern][$subject];
         }
