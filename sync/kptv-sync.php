@@ -357,18 +357,21 @@ try {
             $options['debug'] = true;
         } elseif ($arg === '--check-all') {
             $options['check-all'] = true;
-        } elseif ($arg === '--user-id' && isset($argv[$i + 1])) {
-            $options['user-id'] = $argv[++$i];
+        } elseif (in_array($arg, ['--user-id', '--provider-id', '--ignore'], true)) {
+            $name = substr($arg, 2);
+            if (isset($options[$name])) {
+                throw new \InvalidArgumentException("{$arg} can only be supplied once");
+            }
+            if (!isset($argv[$i + 1]) || str_starts_with($argv[$i + 1], '--')) {
+                throw new \InvalidArgumentException("{$arg} requires a value");
+            }
+            $options[$name] = $argv[++$i];
         } elseif ($arg === '--force') {
             $options['force'] = true;
         } elseif ($arg === '--skip-vod') {
             $options['skip-vod'] = true;
         } elseif (isset($syncModes[$arg])) {
             $options['sync-modes'][$arg] = true;
-        } elseif ($arg === '--provider-id' && isset($argv[$i + 1])) {
-            $options['provider-id'] = $argv[++$i];
-        } elseif ($arg === '--ignore' && isset($argv[$i + 1])) {
-            $options['ignore'] = $argv[++$i];
         } elseif ($arg !== '' && $arg[0] !== '-' && $action === null) {
             $action = $arg;
         } else {
@@ -377,9 +380,12 @@ try {
         }
     }
 
-    if (isset($options['help']) || $action === null) {
+    if (isset($options['help']) || count($argv) === 1) {
         printHelp();
         exit(0);
+    }
+    if ($action === null) {
+        throw new \InvalidArgumentException('Specify a CLI action');
     }
 
     $validActions = ['sync', 'testmissing', 'fixup', 'cleanup', 'episodes', 'regroup'];
