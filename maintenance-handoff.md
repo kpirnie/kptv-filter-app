@@ -4,6 +4,8 @@
 
 A fresh installation imports [assets/schema.sql](assets/schema.sql), then [assets/routine.sql](assets/routine.sql), into an empty MariaDB database. The app account needs the applicable table privileges and EXECUTE on the invoker-security routines. The schema file drops tables. For an existing installation with migration 023 already applied, refresh the routines from the consolidated routine file and check the grants. The routine refresh adds the Xtream EPG channel lookup, restores the fixup routines, and updates the account deletion and export contracts. It also installs the account trigger, which expires old reset links when the email changes and revokes sessions when an account is disabled. The stream table also requires the RemoveOwnedStreams routine for its single and bulk removal actions. Refresh ListOwnedSyncStreamCandidates and ListSyncMissingCandidates to use provider series IDs during reconciliation. Filter editing also uses GetOwnedFilterForUpdate and SaveOwnedStreamFilter. The latest refresh updates ReclassifySyncContinuousStream, UpdateSyncStreamUri, and UpdateSyncOriginalName before the next provider sync.
 
+The deployed database has the consolidated routine refresh and the migration through 523c977, as confirmed by the owner. That migration includes the exact-cent provider cost conversion, both dashboard counts, and filter deletion. The follow-up CLI, player, and EPG changes require no additional SQL.
+
 The earlier incremental migrations live in Git history. The final incremental procedure rollout is recorded in commit 37d30dd and the consolidated files originated in e1f6deb.
 
 ## Handoff checklist
@@ -38,6 +40,13 @@ The earlier incremental migrations live in Git history. The final incremental pr
 - Existing stream names and activity stay intact. New M3U rows retain the playlist title for display, and active rows moved to Other remain accessible in that view.
 - Xtream lists reuse a category snapshot for filtering and row labels. The limited guide gives priority to current and nearby programmes.
 - The dashboard excludes Other from the four normal active-category totals after refreshing GetOwnedStreamCounts and GetOwnedProviderStreamCounts from the consolidated routine file. The same two definitions are included in [assets/migration.sql](assets/migration.sql), which also converts existing provider costs to exact two-decimal storage. Previously stored FLOAT values are rounded to cents during conversion.
+
+### Follow-up commits
+
+- DataTables filter and missing deletions use scoped routines in 523c977. Typed stream forms use the type fixed by the page in 252a734. The stream grid filters by provider ID in f7c5d8a and only tables with upload fields can accept uploads after 64d689e.
+- The CLI uses MariaDB routines exclusively after b432f26, rejects incomplete scope arguments in ff18cb1, and evaluates empty fields against configured regexes in 8729540. Xtream catalog batches with unavailable required category names fail before writing in fc938d0.
+- XMLTV channel metadata is escaped for XML in c56191b. The merger rejects non-regular inputs without blocking in 6c516fd and checks source consistency between passes in bdb1e33.
+- The proxy rejects partial playlists in f7c2b0d and preserves multipart range boundaries in 9492dbc. The player shows the fallback after an active player fails in 8aed332.
 
 ## Database access paths
 
