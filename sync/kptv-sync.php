@@ -81,7 +81,7 @@ class IptvSyncApp
 
                         if (!$providerFailed) {
                             try {
-                                $this->providerManager->updateLastSynced((int)$provider['u_id'], (int)$provider['id']);
+                                $this->providerManager->updateLastSynced($provider);
                             } catch (\Throwable $e) {
                                 $totalErrors++;
                                 echo "Could not record last sync for provider {$provider['id']}: {$e->getMessage()}\n";

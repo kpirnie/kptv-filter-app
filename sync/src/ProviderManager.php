@@ -18,9 +18,20 @@ class ProviderManager
         return $this->db->call_proc('ListSyncProviders', [$userId, $providerId], fetch: true) ?? [];
     }
 
-    public function updateLastSynced(int $userId, int $providerId): void
+    public function updateLastSynced(array $provider): void
     {
-        $timestamp = date('Y-m-d H:i:s');
-        $this->db->call_proc('RecordOwnedProviderSync', [$userId, $providerId, $timestamp]);
+        $this->db->transaction();
+        try {
+            $this->db->lockSyncProvider($provider);
+            $this->db->call_proc('RecordOwnedProviderSync', [
+                (int)$provider['u_id'],
+                (int)$provider['id'],
+                date('Y-m-d H:i:s'),
+            ]);
+            $this->db->commit();
+        } catch (\Throwable $error) {
+            $this->db->rollback();
+            throw $error;
+        }
     }
 }
