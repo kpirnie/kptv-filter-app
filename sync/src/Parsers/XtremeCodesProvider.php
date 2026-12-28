@@ -17,6 +17,7 @@ class XtremeCodesProvider extends BaseProvider
     private string $streamSeries;
     private string $streamVod;
     private array $categoryMaps = [];
+    private array $failedCategories = [];
     private array $seriesModified = [];
 
     public function __construct(array $provider)
@@ -106,12 +107,17 @@ class XtremeCodesProvider extends BaseProvider
             $catId = $item['category_id'] ?? null;
             $catId = is_int($catId) || is_string($catId) ? $catId : '';
             $fallbackGroup = $item['category_name'] ?? null;
-            $catName = $this->categoryMaps[$streamType][$catId] ?? (is_string($fallbackGroup) ? $fallbackGroup : null);
+            $fallbackGroup = is_string($fallbackGroup) ? trim($fallbackGroup) : '';
+            $catName = $this->categoryMaps[$streamType][$catId] ?? ($fallbackGroup !== '' ? $fallbackGroup : null);
+            if (isset($this->failedCategories[$streamType]) && $catName === null
+                && !in_array((string)$catId, ['', '0'], true)) {
+                throw new \RuntimeException("Unavailable category name in catalog listing for type {$streamType}");
+            }
 
             $typeId = $streamType;
             if ($streamType === 0 && (str_contains($name, '24/7') || str_contains($catName ?? '', '24/7'))) {
                 $typeId = 5;
-                if (!isset($this->categoryMaps[$streamType][$catId]) && str_contains($name, '24/7')) {
+                if ($catName === null) {
                     $catName = '24/7 Channels';
                 }
             }
@@ -172,6 +178,7 @@ class XtremeCodesProvider extends BaseProvider
 
     private function loadCategories(?int $type): void
     {
+        $this->failedCategories = [];
         $sources = [
             0 => $this->apiLiveCats,
             4 => $this->apiVodCats,
@@ -200,6 +207,7 @@ class XtremeCodesProvider extends BaseProvider
                 }
                 $this->categoryMaps[$typeId] = $categories;
             } catch (\RuntimeException $e) {
+                $this->failedCategories[$typeId] = true;
                 echo "⚠️  Error fetching categories for type {$typeId}: {$e->getMessage()}\n";
             }
         }
