@@ -166,7 +166,8 @@ func mergeEPGFiles(srcFiles []string, outPath string) error {
 
 // scanXMLTV checks for a single tv root and visits direct children of that root.
 func scanXMLTV(path, tag string, visit func(*xml.Decoder, xml.StartElement) error) error {
-	file, err := os.Open(path)
+	// Open without blocking so a named pipe cannot stall the regular-file check.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}
