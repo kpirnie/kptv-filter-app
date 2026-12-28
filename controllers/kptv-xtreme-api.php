@@ -905,13 +905,21 @@ if (! class_exists('KPTV_Xtream_API')) {
                 ->fetch();
 
             $channels = [];
+            $xmlFlags = ENT_QUOTES | ENT_XML1 | ENT_SUBSTITUTE | ENT_DISALLOWED;
             foreach ($results ?: [] as $row) {
-                $channels[$this->epgChannelKey($row->s_tvg_id)][] = $row->s_tvg_id;
+                $id = $row->s_tvg_id;
+                // A channel ID must round-trip exactly for programme and client matching.
+                if (preg_match('/[\x00-\x1f\x{fffe}\x{ffff}]/u', $id) !== 0) {
+                    continue;
+                }
+
+                $channels[$this->epgChannelKey($id)][] = $id;
+                $logo = trim($row->s_tvg_logo ?? '');
                 echo sprintf(
-                    '<channel id="%s"><display-name>%s</display-name><icon src="%s" /></channel>',
-                    htmlspecialchars($row->s_tvg_id, ENT_QUOTES | ENT_XML1 | ENT_SUBSTITUTE),
-                    htmlspecialchars($row->s_name, ENT_QUOTES | ENT_XML1 | ENT_SUBSTITUTE),
-                    htmlspecialchars($row->s_tvg_logo ?? '', ENT_QUOTES | ENT_XML1 | ENT_SUBSTITUTE)
+                    '<channel id="%s"><display-name>%s</display-name>%s</channel>',
+                    htmlspecialchars($id, $xmlFlags, 'UTF-8'),
+                    htmlspecialchars($row->s_name, $xmlFlags, 'UTF-8'),
+                    $logo === '' ? '' : '<icon src="' . htmlspecialchars($logo, $xmlFlags, 'UTF-8') . '" />'
                 ) . PHP_EOL;
             }
 
@@ -927,7 +935,7 @@ if (! class_exists('KPTV_Xtream_API')) {
                                 continue;
                             }
 
-                            $escaped = htmlspecialchars($id, ENT_QUOTES | ENT_XML1 | ENT_SUBSTITUTE);
+                            $escaped = htmlspecialchars($id, $xmlFlags, 'UTF-8');
                             $rewritten = preg_replace_callback(
                                 '/\A(<programme\b(?:"[^"]*"|\x27[^\x27]*\x27|[^"\x27>])*?\s+channel=)(["\x27]).*?\2/s',
                                 static fn (array $match): string => $match[1] . '"' . $escaped . '"',
